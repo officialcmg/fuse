@@ -1,0 +1,1270 @@
+import type { ReactNode } from "react";
+import hljs from "highlight.js/lib/core";
+import javascript from "highlight.js/lib/languages/javascript";
+import json from "highlight.js/lib/languages/json";
+import bash from "highlight.js/lib/languages/bash";
+import { ArrowRight, Info, TriangleAlert } from "lucide-react";
+import { coins, issuers } from "@fuse/core";
+import { Token, Mark } from "../ui";
+import { CopyButton, Examples, Frame } from "./controls";
+import s from "./docs.module.css";
+
+hljs.registerLanguage("javascript", javascript);
+hljs.registerLanguage("json", json);
+hljs.registerLanguage("curl", bash);
+const base = "https://api.fuse.chrismg.dev/v1";
+function Code({
+  js,
+  curl,
+  data,
+}: {
+  js?: string;
+  curl?: string;
+  data?: unknown;
+}) {
+  const items = Object.entries({
+    JavaScript: js,
+    cURL: curl,
+    JSON: JSON.stringify(data, null, 2),
+  }).flatMap(([label, code]) => {
+    if (!code) return [];
+    // Only static examples authored here reach the build-time highlighter.
+    return [
+      {
+        label,
+        code,
+        html: (
+          <code
+            dangerouslySetInnerHTML={{
+              __html: hljs.highlight(code, { language: label.toLowerCase() })
+                .value,
+            }}
+          />
+        ),
+      },
+    ];
+  });
+  return <Examples items={items} />;
+}
+function Note({
+  children,
+  warn = false,
+}: {
+  children: ReactNode;
+  warn?: boolean;
+}) {
+  const Icon = warn ? TriangleAlert : Info;
+  return (
+    <div className={warn ? s.warning : s.note}>
+      <Icon size={19} />
+      <div>{children}</div>
+    </div>
+  );
+}
+function Table({ head, rows }: { head: string[]; rows: ReactNode[][] }) {
+  return (
+    <div className={s.table}>
+      <table>
+        <thead>
+          <tr>
+            {head.map((h) => (
+              <th key={h}>{h}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row, i) => (
+            <tr key={i}>
+              {row.map((value, j) => (
+                <td key={j}>{value}</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+function RouteName({ value }: { value: string }) {
+  const [method, path] = value.split(" ");
+  return (
+    <span className={s.route}>
+      <b data-method={method}>{method}</b>
+      <code>{path}</code>
+    </span>
+  );
+}
+const start = `const base = "${base}";
+
+async function api(path, body) {
+  const response = await fetch(base + path, {
+    method: body ? "POST" : "GET",
+    headers: body ? { "Content-Type": "application/json" } : {},
+    body: body ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(24_000)
+  });
+  const result = await response.json();
+  if (!response.ok) {
+    throw Object.assign(new Error(result.error), {
+      status: response.status,
+      retryAfter: response.headers.get("Retry-After")
+    });
+  }
+  return result;
+}`;
+const intent = `const intent = {
+  source: "REPLACE_WITH_SENDER_G_ADDRESS",
+  destination: "REPLACE_WITH_RECIPIENT_G_OR_M_ADDRESS",
+  receiveAsset: "USDC",
+  receiveAmount: "20",
+  mode: "single",
+  protect: { XLM: "2" },
+  maxSlippageBps: 50
+};
+
+const { id, hash, plan } = await api("/quotes", intent);
+console.table(plan.legs);
+console.log("Expires", new Date(plan.expires * 1000));`;
+const endpoints = [
+  ["GET /assets", "List supported assets and issuers.", "assets#issuers"],
+  [
+    "GET /balances/{source}",
+    "Read balances and receiving room.",
+    "assets#balances",
+  ],
+  ["POST /capacity", "Estimate payable output.", "quotes#capacity"],
+  ["POST /quotes", "Get a payment plan and hash.", "quotes#intent"],
+  ["POST /build", "Build unsigned XDR.", "signing#build"],
+  ["POST /verify", "Check an unsigned or signed envelope.", "signing#verify"],
+  ["POST /submit", "Relay a signed payment.", "submission#submit"],
+  ["GET /status/{hash}", "Look up settlement and debits.", "submission#status"],
+  ["POST /setup", "Prepare a permanent trustline.", "assets#setup"],
+  ["POST /setup/verify", "Verify the signed setup.", "assets#setup"],
+];
+function Diagram() {
+  return (
+    <figure
+      className={s.flow}
+      aria-label="Three balances fund one 20 USDC payment"
+    >
+      <div>
+        {(["USDC", "XLM", "EURC"] as const).map((c) => (
+          <div key={c}>
+            <Token coin={c} />
+            {c}
+          </div>
+        ))}
+      </div>
+      <div className={s.paths}>
+        <svg
+          viewBox="0 0 260 130"
+          preserveAspectRatio="none"
+          aria-hidden="true"
+        >
+          {[16, 65, 114].map((y, i) => (
+            <path
+              key={y}
+              d={`M0 ${y} C80 ${y} 58 65 130 65 H260`}
+              fill="none"
+              stroke={["#588cec", "#8f76ed", "#6554e9"][i]}
+              strokeWidth="2"
+            />
+          ))}
+        </svg>
+        <span>
+          <Mark />
+        </span>
+      </div>
+      <div>
+        <Token coin="USDC" />
+        <strong>20 USDC</strong>
+      </div>
+    </figure>
+  );
+}
+const block = (id: string, title: string, content: ReactNode) => ({
+  id,
+  title,
+  content,
+});
+const guides = [
+  {
+    slug: "",
+    group: "Get started",
+    name: "Overview",
+    title: "Build with Fuse",
+    words: "mainnet introduction REST API public network base URL keys",
+    lead: "Let people pay from several Stellar balances in one transaction. The recipient gets the exact amount they asked for.",
+    sections: [
+      block(
+        "how-it-works",
+        "How it works",
+        <>
+          <p>
+            Imagine a customer owes 20 USDC but only holds 8 USDC. Fuse can use
+            their XLM and EURC to cover the remaining 12 USDC. Their wallet
+            signs once.
+          </p>
+          <Diagram />
+          <ol>
+            <li>
+              <b>Quote.</b> Your app sends the two addresses, the output asset
+              and the amount. Fuse returns a plan with a maximum spend for each
+              asset.
+            </li>
+            <li>
+              <b>Review and sign.</b> Show the costs, check the transaction
+              locally and ask the sender’s wallet to sign.
+            </li>
+            <li>
+              <b>Settle.</b> Submit the signed transaction and track its hash.
+              The conversions and payment succeed together or roll back
+              together. An included failure can still cost a network fee.
+            </li>
+          </ol>
+          <a className={s.cta} href="/docs/quickstart">
+            Build your first quote <ArrowRight size={17} />
+          </a>
+        </>,
+      ),
+      block(
+        "base-url",
+        "Base URL",
+        <>
+          <div className={s.url}>
+            <code>{base}</code>
+            <CopyButton value={base} label="base URL" />
+          </div>
+          <p>
+            Public requests work without a key. Send JSON over HTTPS. Paths in
+            this guide are relative to the base URL.
+          </p>
+          <Note warn>
+            <b>Stellar mainnet.</b> Quotes and unsigned builds move no funds.
+            Submitting a signed payment can spend real assets. Keep secret keys
+            and recovery phrases in the wallet.
+          </Note>
+        </>,
+      ),
+      block(
+        "try",
+        "Try a read-only request",
+        <>
+          <p>
+            List supported assets without connecting a wallet. Run the
+            JavaScript in a modern browser console or use cURL in a terminal.
+          </p>
+          <Code
+            js={`const response = await fetch("${base}/assets");
+if (!response.ok) throw new Error("Could not load assets");
+const { network, issuers } = await response.json();
+console.table(issuers);`}
+            curl={`curl -fsS '${base}/assets'`}
+          />
+          <details>
+            <summary>Expected response</summary>
+            <Code data={{ network: "public", issuers }} />
+          </details>
+          <p>
+            Ready to integrate? Browse the{" "}
+            <a href="/docs/api">endpoint reference</a> or download the{" "}
+            <a href="https://api.fuse.chrismg.dev/openapi.json">
+              OpenAPI specification
+            </a>
+            .
+          </p>
+        </>,
+      ),
+    ],
+  },
+  {
+    slug: "quickstart",
+    group: "Get started",
+    name: "Quickstart",
+    title: "Build your first quote",
+    words: "JavaScript helper request example USDC integration demo",
+    lead: "Use JavaScript to prepare an unsigned 20 USDC payment. You won’t need a wallet connection or spend any funds.",
+    sections: [
+      block(
+        "prepare",
+        "Prepare two addresses",
+        <>
+          <p>
+            Use two different funded Stellar accounts. The sender needs
+            spendable balances and XLM for fees. For this example both accounts
+            need an authorized USDC trustline with enough receiving room. Use
+            public addresses only.
+          </p>
+          <Note>
+            Run the following snippets in order in one JavaScript module or a
+            browser console with top-level await. Use a personal recipient for
+            this example. Exchange deposits can require a memo.
+          </Note>
+        </>,
+      ),
+      block(
+        "client",
+        "Create the API helper",
+        <>
+          <p>
+            The other guides reuse this function. It sends a GET when the body
+            is omitted and a POST otherwise. It never retries a request
+            automatically.
+          </p>
+          <Code js={start} />
+        </>,
+      ),
+      block(
+        "quote",
+        "Request 20 USDC",
+        <>
+          <p>
+            Replace both placeholders. This example protects 2 XLM above the
+            minimum balance and limits slippage to 0.5% per conversion.
+          </p>
+          <Code js={intent} />
+          <p>
+            Read <code>estimate</code> and <code>cap</code> in each input asset.
+            Each <code>output</code> is in USDC. The outputs must add up to
+            exactly 20. See <a href="/docs/quotes#plan">how to read the plan</a>
+            .
+          </p>
+        </>,
+      ),
+      block(
+        "build",
+        "Get the unsigned transaction",
+        <>
+          <p>
+            Build before the quote expires. If the route changes, get a new
+            quote and review the new amounts.
+          </p>
+          <Code
+            js={`const built = await api("/build", { id });
+if (built.hash !== hash) throw new Error("Hash changed");
+
+const check = await api("/verify", {
+  id, xdr: built.xdr, signed: false
+});
+if (check.hash !== hash) throw new Error("Verification failed");`}
+          />
+          <Note>
+            <b>Stop here for a dry run.</b> The server checked the envelope
+            against its stored plan. Before requesting a signature,
+            independently{" "}
+            <a href="/docs/signing">verify the transaction locally</a> against
+            the user’s instructions.
+          </Note>
+        </>,
+      ),
+    ],
+  },
+  {
+    slug: "assets",
+    group: "Get started",
+    name: "Assets & trustlines",
+    title: "Assets and trustlines",
+    words:
+      "issuer XLM balances sponsorship sponsored owner payer reserve enabled /setup/verify trust limit",
+    lead: "On Stellar, an issued asset is identified by its code and issuer together. A trustline is the account’s permission to hold that specific asset.",
+    sections: [
+      block(
+        "issuers",
+        "Supported issuers",
+        <>
+          <RouteName value="GET /assets" />
+          <p>
+            These four assets can fund a payment or be its output. Availability
+            depends on the account and current market liquidity.
+          </p>
+          {coins.map((c) => (
+            <div className={s.issuer} key={c}>
+              <Token coin={c} />
+              <b>{c}</b>
+              {issuers[c] && (
+                <CopyButton value={issuers[c]} label={c + " issuer"} />
+              )}
+              <code>
+                {issuers[c] ?? "Native Stellar asset · no issuer or trustline"}
+              </code>
+            </div>
+          ))}
+        </>,
+      ),
+      block(
+        "balances",
+        "Balances and receiving room",
+        <>
+          <RouteName value="GET /balances/{source}" />
+          <p>
+            Use the sender’s G address. The endpoint checks that the master key
+            can sign. It returns the ledger number, the base reserve in XLM and
+            one entry per supported asset.
+          </p>
+          <Code
+            js={
+              'const account = await api("/balances/" + intent.source);\nconsole.table(account.balances);'
+            }
+          />
+          <Table
+            head={["Field", "Meaning"]}
+            rows={[
+              [
+                "enabled",
+                "The asset is native or the account has an authorized trustline.",
+              ],
+              [
+                "available",
+                "Balance after selling liabilities and the account’s XLM reserve, before network fees and user protections.",
+              ],
+              [
+                "room",
+                "How much more the account can receive after buying liabilities. For issued assets this depends on the trustline limit.",
+              ],
+            ]}
+          />
+          <p>
+            The recipient needs room for the entire payment. In single mode, the
+            sender also needs room for the amount converted into the output
+            asset. If a line is missing, ask the owner to add it in their
+            wallet, then refresh balances and requote. Alternatively, agree on
+            another asset.
+          </p>
+        </>,
+      ),
+      block(
+        "setup",
+        "Permanent setup and sponsorship",
+        <>
+          <RouteName value="POST /setup" />
+          <p>
+            Request a separate transaction only after the owner agrees. Set{" "}
+            <code>payer</code> to the owner for self-funded setup. For
+            sponsorship, use the sponsor’s G address. Both parties must sign
+            when the addresses differ.
+          </p>
+          <Code
+            js={`const setupIntent = {
+  payer: "REPLACE_WITH_PAYER_G_ADDRESS",
+  owner: "REPLACE_WITH_OWNER_G_ADDRESS",
+  coin: "USDC"
+};
+const setup = await api("/setup", setupIntent);
+const { details, reserve, signers, xdr } = setup;`}
+          />
+          <p>
+            Display the issuer, maximum trust limit (922337203685.4775807),
+            reserve in XLM and fees. The payer commits one base reserve until
+            the line is removed or sponsorship changes. The fee is separate.
+            Self-funded setup has one operation. Sponsored setup has three.
+          </p>
+          <Note warn>
+            Decode the setup separately. Permit only the exact positive
+            trustline and required sponsorship operations. Never allow deletion.
+            Avoid concurrent edits because an existing trustline’s limit could
+            change.
+          </Note>
+          <RouteName value="POST /setup/verify" />
+          <p>
+            After collecting every required signature on the same envelope, pass
+            the original details and reserve back unchanged. Supply{" "}
+            <code>signedSetupXdr</code> from the wallets.
+          </p>
+          <Code
+            js={`const verified = await api("/setup/verify", {
+  intent: setupIntent, details, reserve, xdr: signedSetupXdr
+});`}
+          />
+          <p>
+            Compare the returned hash with the locally decoded setup and check
+            the signers and reserve. Submit the verified setup through Stellar
+            separately, wait for confirmation and reload balances. Fuse’s
+            payment relay accepts payment envelopes only. Setup does not pay the
+            recipient.
+          </p>
+        </>,
+      ),
+    ],
+  },
+  {
+    slug: "quotes",
+    group: "Payments",
+    name: "Quotes & routing",
+    title: "Quotes and routing",
+    words:
+      "POST /quotes maxSlippageBps exclude protect memoType basis points amounts delivery strict receive legs paths fee",
+    lead: "Specify exactly what the recipient should get. Fuse finds a combination of balances that can cover it within the sender’s limits.",
+    sections: [
+      block(
+        "intent",
+        "Payment inputs",
+        <>
+          <RouteName value="POST /quotes" />
+          <p>
+            Send one JSON object. The first four fields are required. Omit
+            unused options and reject unknown fields in your client.
+          </p>
+          <Code
+            data={{
+              source: "REPLACE_WITH_SENDER_G_ADDRESS",
+              destination: "REPLACE_WITH_RECIPIENT_G_OR_M_ADDRESS",
+              receiveAsset: "USDC",
+              receiveAmount: "20",
+              mode: "single",
+              protect: { XLM: "2" },
+              exclude: ["PYUSD"],
+              maxSlippageBps: 50,
+            }}
+          />
+          <Table
+            head={["Required", "Accepted value"]}
+            rows={[
+              [
+                "source",
+                "A funded G address whose master key can authorize the payment alone.",
+              ],
+              [
+                "destination",
+                "A different funded G address or multiplexed M address. Fuse excludes its supported issuer accounts.",
+              ],
+              ["receiveAsset", "USDC, XLM, EURC or PYUSD."],
+              [
+                "receiveAmount",
+                "A positive decimal string with up to seven fractional digits. Use “20.5”, without commas or scientific notation.",
+              ],
+            ]}
+          />
+          <Table
+            head={["Optional", "Effect and default"]}
+            rows={[
+              [
+                "mode",
+                "single by default. Set direct only for compatible recipients.",
+              ],
+              [
+                "protect",
+                "Minimum spendable amount to leave per asset, above reserves. Defaults to an empty object.",
+              ],
+              [
+                "exclude",
+                "Array of up to four assets to omit as funding sources. Defaults to none. XLM fees still apply.",
+              ],
+              [
+                "maxSlippageBps",
+                "Integer from 0 to 100. Default 75. A value of 50 allows at most 0.5% above each conversion estimate.",
+              ],
+              [
+                "memo",
+                "Defaults to an empty string. Text is limited to 28 UTF-8 bytes. Avoid control characters.",
+              ],
+              [
+                "memoType",
+                "Defaults to text. For id, send memo as an unsigned 64-bit decimal string without leading zeros, except 0.",
+              ],
+            ]}
+          />
+          <Note>
+            Copy exchange deposit instructions exactly. Confirm the asset
+            issuer, network, memo type, memo value and accepted delivery mode
+            with the recipient.
+          </Note>
+        </>,
+      ),
+      block(
+        "plan",
+        "Read the payment plan",
+        <>
+          <p>
+            The response contains <code>id</code> for subsequent requests,{" "}
+            <code>hash</code> for tracking and <code>plan</code> for review.
+            This illustrative plan uses two balances to deliver 20 USDC.
+          </p>
+          <Table
+            head={["Input", "Estimate", "Maximum", "USDC out"]}
+            rows={[
+              ["USDC", "8", "8", "8"],
+              ["XLM", "60", "60.30", "12"],
+            ]}
+          />
+          <p>
+            The sender spends 8 USDC and at most 60.30 XLM, plus the network
+            fee. The recipient gets exactly 20 USDC if the transaction succeeds.
+            The example uses hypothetical prices.
+          </p>
+          <details>
+            <summary>Example plan.legs</summary>
+            <Code
+              data={[
+                {
+                  coin: "USDC",
+                  estimate: "8.0000000",
+                  cap: "8.0000000",
+                  output: "8.0000000",
+                  path: [],
+                  bps: 0,
+                },
+                {
+                  coin: "XLM",
+                  estimate: "60.0000000",
+                  cap: "60.3000000",
+                  output: "12.0000000",
+                  path: [],
+                  bps: 50,
+                },
+              ]}
+            />
+          </details>
+          <p>
+            Each leg’s <code>path</code> lists intermediate assets only. An
+            empty path can still involve a conversion. The allowed{" "}
+            <code>bps</code> may be lower than requested. The cap rounds down to
+            a whole atomic unit. Use integer arithmetic or a decimal library for
+            money.
+          </p>
+          <Table
+            head={["Plan field", "How to use it"]}
+            rows={[
+              [
+                "intent",
+                "Compare the normalized request, including defaults, with the original input.",
+              ],
+              [
+                "fee",
+                "Maximum total fee in stroops as a string. 10,000,000 stroops equal 1 XLM.",
+              ],
+              ["ledger", "Ledger sequence used to prepare the quote."],
+              [
+                "sequence",
+                "Sender’s account sequence before the transaction. The transaction uses the next number.",
+              ],
+              [
+                "quoted, expires",
+                "Unix seconds. Quotes last 75 seconds. Leave time for wallet approval and fresh checks.",
+              ],
+            ]}
+          />
+        </>,
+      ),
+      block(
+        "modes",
+        "Single or direct delivery",
+        <>
+          <p>
+            <b>Single</b> converts funds back to the sender first, then delivers
+            one payment. Prefer this mode for invoices. The sender must be able
+            to hold the output asset.
+          </p>
+          <p>
+            <b>Direct</b> delivers each leg to the recipient. One transaction
+            hash can represent several credits. Choose this only when the
+            recipient can sum all of them. Both modes are atomic.
+          </p>
+          <p>
+            Fuse uses Stellar’s{" "}
+            <a href="https://developers.stellar.org/docs/build/guides/transactions/path-payments">
+              strict-receive path payments
+            </a>{" "}
+            for conversions. Routing avoids shared markets across legs. A valid
+            quote cannot reserve liquidity, and a bounded search can miss a
+            route.
+          </p>
+        </>,
+      ),
+      block(
+        "capacity",
+        "Estimate capacity",
+        <>
+          <RouteName value="POST /capacity" />
+          <p>
+            Pass the same complete intent, including a positive amount. Use the{" "}
+            <a href="/docs/quickstart#client">quickstart helper</a> for this and
+            subsequent JavaScript snippets.
+          </p>
+          <Code
+            js={
+              'const { indicative, portfolioUSD } = await api("/capacity", intent);'
+            }
+          />
+          <p>
+            <code>portfolioUSD</code> values available enabled balances before
+            user exclusions and protections. <code>indicative</code> estimates
+            the payable amount in the requested asset under routing constraints.
+            Always request a quote for the actual amount.
+          </p>
+        </>,
+      ),
+    ],
+  },
+  {
+    slug: "signing",
+    group: "Payments",
+    name: "Build & sign",
+    title: "Build and sign safely",
+    words:
+      "XDR envelope decode verify signature SDK Stellar wallet Varial LOBSTR xBull /verify /build",
+    lead: "The API prepares the transaction. Your app checks what it does, and the wallet decides whether to sign it.",
+    sections: [
+      block(
+        "build",
+        "Build unsigned XDR",
+        <>
+          <RouteName value="POST /build" />
+          <p>
+            Use the quote ID from the <a href="/docs/quickstart">quickstart</a>.
+            XDR is the encoded Stellar transaction. Fuse rechecks the account
+            sequence, funds, expiry and conversion paths before returning it.
+          </p>
+          <Code
+            js={
+              'const { xdr, hash: builtHash } = await api("/build", { id });\nif (builtHash !== hash) throw new Error("Unexpected hash");'
+            }
+          />
+          <p>
+            A changed route or expired quote requires fresh review. Never
+            silently increase a spending limit.
+          </p>
+        </>,
+      ),
+      block(
+        "review",
+        "Review locally",
+        <>
+          <p>
+            Decode the envelope on the signing device. This example uses{" "}
+            <code>@stellar/stellar-sdk</code> version 17.4.0 and checks the
+            envelope header. The operation checks below are also required.
+          </p>
+          <Code
+            js={`import { Networks, Transaction, TransactionBuilder }
+  from "@stellar/stellar-sdk";
+
+const hex = bytes => Array.from(bytes, byte =>
+  byte.toString(16).padStart(2, "0")
+).join("");
+const tx = TransactionBuilder.fromXDR(xdr, Networks.PUBLIC);
+if (
+  !(tx instanceof Transaction) ||
+  tx.signatures.length !== 0 ||
+  tx.source !== intent.source ||
+  BigInt(tx.sequence) !== BigInt(plan.sequence) + 1n ||
+  String(tx.fee) !== plan.fee ||
+  Number(tx.timeBounds?.minTime) !== 0 ||
+  Number(tx.timeBounds?.maxTime) !== plan.expires ||
+  plan.expires * 1000 <= Date.now() ||
+  hex(tx.hash()) !== hash
+) throw new Error("Unexpected transaction");`}
+          />
+          <ol>
+            <li>
+              Compare the plan with the original request, memo and delivery
+              mode. Show the full destination, asset issuers, exact output, fee
+              and per-asset caps.
+            </li>
+            <li>
+              Check every operation in order. Allow only payments and
+              strict-receive path payments. Reject extra operations, unexpected
+              source overrides, trustline edits or other changes.
+            </li>
+            <li>
+              Match each path, issuer, destination, output and maximum input to
+              the reviewed plan. Check the total delivered amount and protected
+              balances, including fees.
+            </li>
+          </ol>
+          <Note warn>
+            A matching hash alone cannot prove the plan matches the user’s
+            instructions. Stop if any field or operation differs.
+          </Note>
+        </>,
+      ),
+      block(
+        "wallet",
+        "Ask the wallet to sign",
+        <>
+          <p>
+            Request a signature only after local review and explicit approval.
+            Here is the wallet step for an already connected Varial account
+            using <code>@stellar/varial-sdk</code>.
+          </p>
+          <Code
+            js={`const wallet = await import("@stellar/varial-sdk");
+const { address } = await wallet.getAddress();
+const { networkPassphrase } = await wallet.getNetworkDetails();
+if (address !== intent.source || networkPassphrase !== Networks.PUBLIC) {
+  throw new Error("Wallet or network changed");
+}
+const { signedTxXdr: signedXdr } = await wallet.signTransaction(xdr, {
+  address, networkPassphrase
+});
+if (!signedXdr) throw new Error("Signature declined");`}
+          />
+          <p>
+            If the wallet rejects the request, stop. Decode the signed envelope
+            again and verify the signature against the reviewed transaction
+            hash. A signed envelope can authorize payment. Keep it in memory and
+            out of logs.
+          </p>
+          <Code
+            js={`import { Keypair } from "@stellar/stellar-sdk";
+
+const signed = TransactionBuilder.fromXDR(signedXdr, Networks.PUBLIC);
+if (
+  !(signed instanceof Transaction) ||
+  hex(signed.hash()) !== hash ||
+  signed.signatures.length !== 1 ||
+  !Keypair.fromPublicKey(intent.source).verify(
+    tx.hash(), signed.signatures[0].signature
+  )
+) throw new Error("Invalid signed transaction");`}
+          />
+        </>,
+      ),
+      block(
+        "verify",
+        "Check against the stored plan",
+        <>
+          <RouteName value="POST /verify" />
+          <p>
+            As an additional check, ask Fuse to verify the envelope. Set{" "}
+            <code>signed</code> to false for an unsigned envelope. Verification
+            does not submit the payment.
+          </p>
+          <Code
+            js={`const verified = await api("/verify", {
+  id, xdr: signedXdr, signed: true
+});
+if (verified.hash !== hash) throw new Error("Hash mismatch");`}
+          />
+        </>,
+      ),
+    ],
+  },
+  {
+    slug: "submission",
+    group: "Payments",
+    name: "Submit & track",
+    title: "Submit and track a payment",
+    words:
+      "receipt debits operations settlement poll POST /submit GET /status/{hash}",
+    lead: "Persist the payment hash before the first submission. Use it to find the result even if the browser closes or the network drops.",
+    sections: [
+      block(
+        "submit",
+        "Submit once",
+        <>
+          <RouteName value="POST /submit" />
+          <Note warn>
+            <b>This sends real funds.</b> Continue only after{" "}
+            <a href="/docs/signing">local verification and wallet approval</a>.
+            Use one submission channel. Prevent another payment from the same
+            source while this one is unresolved.
+          </Note>
+          <p>
+            The browser example saves a recovery record scoped to the sender.
+            Keep an equivalent durable record in your application. Use a
+            per-source lock across tabs or workers.
+          </p>
+          <Code
+            js={`const key = "fuse:active:" + intent.source;
+if (localStorage.getItem(key)) throw new Error("Check previous payment");
+localStorage.setItem(key, JSON.stringify({ id, hash, expires: plan.expires }));
+
+const result = await api("/submit", { id, xdr: signedXdr });
+if (result.hash !== hash) throw new Error("Check original hash");`}
+          />
+          <p>
+            Any interruption after saving the record requires a{" "}
+            <a href="/docs/recovery">status check</a>. An HTTP success can still
+            contain a pending or failed payment.
+          </p>
+        </>,
+      ),
+      block(
+        "status",
+        "Check settlement",
+        <>
+          <RouteName value="GET /status/{hash}" />
+          <p>
+            Use the original 64-character lowercase transaction hash. Check
+            every five seconds while unresolved. The example stops after twelve
+            checks so your app can show a recovery action.
+          </p>
+          <Code
+            js={`async function track(hash) {
+  for (let attempt = 0; attempt < 12; attempt++) {
+    const state = await api("/status/" + hash);
+    if (state.hash !== hash) throw new Error("Hash mismatch");
+    if (["confirmed", "failed", "expired"].includes(state.status)) {
+      return state;
+    }
+    await new Promise(resolve => setTimeout(resolve, 5000));
+  }
+  throw new Error("Still unresolved. Keep the original hash.");
+}`}
+          />
+          <p>
+            On a polling error, keep the record and follow{" "}
+            <a href="/docs/recovery#missing">recovery instructions</a>. Archive
+            the final result by hash and clear only the matching active record
+            once settlement is resolved.
+          </p>
+        </>,
+      ),
+      block(
+        "receipt",
+        "Read the receipt",
+        <>
+          <p>
+            The response includes <code>hash</code>, <code>status</code>,{" "}
+            <code>expires</code> and a nullable <code>receipt</code>. Only show
+            “Paid” for <code>confirmed</code>.
+          </p>
+          <Table
+            head={["Receipt field", "Meaning"]}
+            rows={[
+              [
+                "ledger, closed",
+                "Ledger number and close timestamp for an included transaction.",
+              ],
+              [
+                "fee",
+                "Actual fee charged in stroops. Account for this separately from funding debits.",
+              ],
+              [
+                "debits",
+                "Per-asset amount spent, alongside the original estimate and cap.",
+              ],
+              [
+                "operations",
+                "Individual credits and debits with IDs and destinations. In single mode conversions to the sender are internal.",
+              ],
+              [
+                "error",
+                "Settlement succeeded but receipt details are incomplete. Fetch status again without resubmitting.",
+              ],
+            ]}
+          />
+          <Code
+            js={`const state = await track(hash);
+if (state.status === "confirmed") {
+  if (state.receipt?.debits) console.table(state.receipt.debits);
+  else console.info("Paid. Receipt details are still loading.");
+}`}
+          />
+          <p>
+            Use your own order reference and the hash to prevent duplicate
+            fulfillment. In direct mode, reconcile all recipient credits before
+            marking an invoice paid.
+          </p>
+        </>,
+      ),
+    ],
+  },
+  {
+    slug: "recovery",
+    group: "Payments",
+    name: "Payment recovery",
+    title: "Recover an interrupted payment",
+    words:
+      "pending unknown expired failed confirmed built quoted 404 retry interrupted timeout lost duplicate",
+    lead: "If a submission times out, look up the original hash first. A missing response can mean the payment has already landed.",
+    sections: [
+      block(
+        "states",
+        "Decide what to do next",
+        <>
+          <Table
+            head={["Status", "Next action"]}
+            rows={[
+              [
+                "quoted",
+                "A plan exists. If this was just a quote, build it before signing.",
+              ],
+              [
+                "built",
+                "Fuse built the envelope. After an interrupted submit, check the original hash and retry only the same signed envelope while valid.",
+              ],
+              [
+                "pending",
+                "Relay is in progress or waiting for inclusion. Poll by hash. Do not resubmit.",
+              ],
+              [
+                "unknown",
+                "Inclusion is unresolved. Keep checking. An identical retry may be possible while valid.",
+              ],
+              [
+                "confirmed",
+                "Payment succeeded. A receipt error means details are still loading. Never pay again for this order.",
+              ],
+              [
+                "failed",
+                "The transaction was included but its operations failed. Check the fee and reason before requesting a new quote and approval.",
+              ],
+              [
+                "expired",
+                "Fuse found no inclusion after expiry. If payment is still needed, start a fresh quote and get new approval.",
+              ],
+            ]}
+          />
+          <Note warn>
+            Local clock expiry alone cannot tell you whether a transaction was
+            included earlier. Never issue a replacement while the first payment
+            might have settled.
+          </Note>
+        </>,
+      ),
+      block(
+        "retry",
+        "Retry the identical envelope",
+        <>
+          <p>
+            Use this only after an interrupted submission, with the same quote
+            ID and byte-for-byte identical signed XDR still in memory. Check
+            status immediately beforehand. For an unknown payment, Fuse limits
+            relay attempts to three total and requires at least ten seconds
+            between them.
+          </p>
+          <Code
+            js={`const current = await api("/status/" + hash);
+if (
+  current.hash === hash &&
+  ["built", "unknown"].includes(current.status) &&
+  Date.now() + 5000 < current.expires * 1000
+) {
+  await api("/submit", { id, xdr: signedXdr, retry: true });
+}`}
+          />
+          <p>
+            Continue checking the original hash. Never loop on submission. If
+            the signed envelope is gone, keep reconciling the hash instead of
+            signing another transaction.
+          </p>
+        </>,
+      ),
+      block(
+        "missing",
+        "Missing record or unavailable API",
+        <>
+          <p>
+            A 404 means Fuse cannot find the local record. Resolved records are
+            normally cleaned up about 24 hours after expiry. Unresolved relay
+            records are retained for reconciliation.
+          </p>
+          <p>
+            Look up the original hash on Stellar mainnet using an independent
+            ledger source. Verify the destination, amounts and result. A single
+            missing lookup is inconclusive. If you cannot establish the outcome,
+            keep the order unresolved and escalate for review.
+          </p>
+        </>,
+      ),
+    ],
+  },
+  {
+    slug: "api",
+    group: "Reference",
+    name: "API endpoints",
+    title: "API reference",
+    words:
+      "OpenAPI specification base URL JSON methods authentication API key X-API-Key developer",
+    lead: "All ten payment API endpoints use the same mainnet base URL. Select a path for its request fields, response and examples.",
+    sections: [
+      block(
+        "endpoints",
+        "Endpoints",
+        <>
+          <div className={s.url}>
+            <code>{base}</code>
+            <CopyButton value={base} label="base URL" />
+          </div>
+          {endpoints.map(([method, description, url]) => (
+            <a className={s.endpoint} key={method} href={"/docs/" + url}>
+              <RouteName value={method} />
+              <span>{description}</span>
+              <ArrowRight size={15} />
+            </a>
+          ))}
+          <p>
+            <a href="https://api.fuse.chrismg.dev/openapi.json">
+              OpenAPI 3.1 specification ↗
+            </a>{" "}
+            includes the request and response schemas. The schema uses full
+            paths including <code>/v1</code>.
+          </p>
+        </>,
+      ),
+      block(
+        "auth",
+        "Authentication",
+        <>
+          <p>
+            Anonymous access is enabled. If you have a developer key, set{" "}
+            <code>X-API-Key</code> on your server. Keep it out of browser
+            bundles, logs and public repositories. It cannot authorize a wallet
+            transaction.
+          </p>
+          <Code
+            js={`// Server only
+const response = await fetch("${base}/assets", {
+  headers: { "X-API-Key": process.env.FUSE_API_KEY }
+});`}
+          />
+        </>,
+      ),
+      block(
+        "formats",
+        "Data formats",
+        <>
+          <p>
+            POST requests require <code>Content-Type: application/json</code>.
+            Send decimal amounts and sequence numbers as strings, Unix
+            timestamps in seconds and slippage in integer basis points. Network
+            fees are denominated in stroops.
+          </p>
+          <p>
+            Use the UUID <code>id</code> to build, verify and submit. Use the
+            transaction <code>hash</code> to track settlement. Check{" "}
+            <a href="/docs/errors">HTTP errors</a> separately from the payment
+            status.
+          </p>
+        </>,
+      ),
+    ],
+  },
+  {
+    slug: "errors",
+    group: "Reference",
+    name: "Errors & limits",
+    title: "Errors and rate limits",
+    words:
+      "429 Retry-After 400 401 404 409 422 503 throttling quotas no safe route open offers",
+    lead: "Check the HTTP response before using its body. If submission may have started, preserve the hash and resolve the original payment first.",
+    sections: [
+      block(
+        "http",
+        "HTTP errors",
+        <>
+          <p>
+            Fuse returns a JSON error message. Use the HTTP status to choose a
+            recovery path. Messages can change.
+          </p>
+          <Code
+            data={{
+              error: "Invalid request. Check amounts, memo and addresses.",
+            }}
+          />
+          <Table
+            head={["HTTP", "What to do"]}
+            rows={[
+              [
+                "400",
+                "Check required fields, JSON types, memo and addresses. Remove extra request fields.",
+              ],
+              ["401", "Check the developer key on your server."],
+              [
+                "404",
+                "For a missing status record, reconcile by hash independently.",
+              ],
+              [
+                "409",
+                "Another payment may be in flight. Check the previous hash for this source.",
+              ],
+              [
+                "422",
+                "The request failed a payment check. Read the reason and fix the underlying issue before continuing.",
+              ],
+              [
+                "429",
+                "Wait for Retry-After seconds. Slow down concurrent requests.",
+              ],
+              [
+                "503",
+                "The service or an upstream provider is unavailable. Respect Retry-After and reconcile uncertain submissions.",
+              ],
+            ]}
+          />
+          <p>
+            Handle connection failures and non-JSON gateway responses too. A
+            network timeout is never a reason to automatically create a second
+            payment.
+          </p>
+        </>,
+      ),
+      block(
+        "routing",
+        "Common payment blockers",
+        <>
+          <ul>
+            <li>
+              <b>No safe route.</b> Check spendable balances, fees, exclusions
+              and receiving room. Liquidity can change. Try a fresh quote later
+              or ask the user to approve a different amount.
+            </li>
+            <li>
+              <b>Open offers.</b> Fuse blocks conversions when the sender has
+              open offers to avoid trading against their own orders. Never
+              cancel them automatically.
+            </li>
+            <li>
+              <b>Trustline missing.</b> Check the asset issuer and authorization
+              on the correct account. See{" "}
+              <a href="/docs/assets">assets and trustlines</a>.
+            </li>
+            <li>
+              <b>Sequence changed.</b> Another transaction used the account.
+              Resolve any outstanding payment before building again.
+            </li>
+          </ul>
+        </>,
+      ),
+      block(
+        "limits",
+        "Requests per minute",
+        <>
+          <Table
+            head={["Client", "All requests", "Quotes + capacity"]}
+            rows={[
+              ["Anonymous IP", "240", "60"],
+              ["Verified developer key", "600", "120"],
+            ]}
+          />
+          <p>
+            Within either client budget, each source wallet shares a limit of 12
+            quote and capacity requests per minute. Key authentication attempts
+            also share a ceiling of 1,200 per IP per minute. Avoid requesting a
+            quote on every keystroke.
+          </p>
+          <p>
+            Read <code>Retry-After</code> in seconds on 429 and 503 responses.
+            For an uncertain submission, resume{" "}
+            <a href="/docs/recovery">status checks</a> once the delay passes.
+          </p>
+        </>,
+      ),
+    ],
+  },
+];
+export const pages = guides.map(({ name, slug, group, words, sections }) => ({
+  name,
+  group,
+  words,
+  url: slug ? "/docs/" + slug : "/docs",
+  sections: sections.map(({ title, id }) => ({ title, id })),
+}));
+export function Guide({ index }: { index: number }) {
+  const page = guides[index];
+  return (
+    <Frame current={index} pages={pages}>
+      <h1>{page.title}</h1>
+      <p className={s.lead}>{page.lead}</p>
+      {page.sections.map(({ id, title, content }) => (
+        <div key={id} className={s.block}>
+          <h2 id={id}>
+            <a href={"#" + id}>{title}</a>
+          </h2>
+          {content}
+        </div>
+      ))}
+    </Frame>
+  );
+}

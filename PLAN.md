@@ -77,3 +77,9 @@ OpenAPI v1 covers assets, balances, capacity, quotes, unsigned builds, optional 
 - [x] Exercise cold and varied quotes, a shared IP, simulated payments and optional Redis in isolated tests. See README for activation.
 - [x] Bound whole quote admission before taking snapshots and release relay slots before receipt enrichment. Exercise distinct four-asset payments through confirmation with 50 and 100 simulated concurrent users.
 - [ ] Establish sustained throughput against a provider with a confirmed quota before advertising a production capacity figure.
+
+## Future consideration — local liquidity index
+
+Defer until real traffic shows that path requests dominate latency, provider quotas or cost. At low usage the current on-demand model avoids continuous ingestion. Revisit using measured Horizon calls per completed payment, quote latency, throttle rates and the cost of keeping six markets current even when idle.
+
+Prototype in shadow mode. Track order book depth and pool reserves by issuer and ledger, detect gaps, resync on reconnect and compare candidate routes with live quotes. Account for rounding, fees, self-crossing and shared liquidity. Fall back to live discovery on stale or incomplete data. Keep fresh build and relay checks and all signed spend limits. Evaluate API memory and CPU, network usage and provider charges before adding services.

@@ -38,6 +38,7 @@ jobs:
           curl --retry 15 --retry-delay 1 --retry-all-errors -fsS http://127.0.0.1:18578 >/dev/null
           export CHROME="$(command -v google-chrome)"
           SITE=http://localhost:18578 node tests/browser.mjs
+          SITE=http://localhost:18578 node tests/docs.mjs
           node --import tsx tests/wallets.mjs
       - run: |
           docker run --rm -d --name fuse-core-check -p 127.0.0.1:18573:8000 stellar/quickstart@sha256:f71acf58972277966ca954ae24c8cec4c028b1dd7e0ee2d588d50e099e6ae14c --local

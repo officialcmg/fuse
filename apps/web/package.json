@@ -14,6 +14,7 @@
     "@creit.tech/xbull-wallet-connect": "latest",
     "@fontsource-variable/manrope": "latest",
     "@fontsource-variable/dm-sans": "latest",
+    "highlight.js": "^11.13.0",
     "lucide-react": "latest",
     "next": "^16",
     "react": "^19",
