@@ -2,9 +2,12 @@ import Fastify from "fastify";
 import cors from "@fastify/cors";
 import rate from "@fastify/rate-limit";
 import postgres from "postgres";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
+  actualDebits,
+  scale,
+  verifySetup,
   PaymentError,
   canonical,
   units,
@@ -24,6 +27,7 @@ import {
 } from "@fuse/core";
 import { guard, now, route } from "./router.ts";
 import {
+  absentAfter,
   account,
   horizon,
   ledger,
@@ -34,7 +38,7 @@ import {
   query,
   snapshot,
 } from "./network.ts";
-import { openapi } from "./schema.ts";
+import { openapi, setupVerification } from "./schema.ts";
 
 const sql = postgres(process.env.DATABASE_URL!, {
   max: 6,
@@ -46,13 +50,39 @@ await sql`create table if not exists payments(
  plan jsonb not null, expires bigint not null, status text not null default 'quoted',receipt jsonb)`;
 await sql`create unique index if not exists in_flight on payments(source) where status in ('pending','unknown')`;
 await sql`create index if not exists cleanup on payments(expires)`;
+await sql`alter table payments add column if not exists envelope_digest text,add column if not exists attempts int not null default 0,add column if not exists attempted_at bigint`;
+await sql`create table if not exists developers (key_digest text primary key,enabled boolean not null default true, requests bigint not null default 0)`;
+const digest = (v: string) => createHash("sha256").update(v).digest("hex");
 const app = Fastify({
   bodyLimit: 16384,
   trustProxy: (_address, hop) => hop === 0,
   logger: false,
 });
-await app.register(cors, { origin: "*", allowedHeaders: ["Content-Type"] });
+await app.register(cors, {
+  origin: "*",
+  allowedHeaders: ["Content-Type", "X-API-Key"],
+});
 await app.register(rate, { max: 60, timeWindow: 60000 });
+app.addHook("onRequest", async (req, res) => {
+  const key = req.headers["x-api-key"];
+  if (key === undefined) return;
+  const accepted =
+    typeof key === "string" &&
+    key.length <= 256 &&
+    (await sql`update developers set requests=requests+1 where key_digest=${digest(key)} and enabled returning enabled`);
+  if (!accepted || !accepted.length)
+    return res.status(401).send({ error: "Invalid developer key." });
+});
+app.addHook("onResponse", async (req, res) => {
+  if (req.routeOptions.url === "/health/ready") return;
+  console.info(
+    JSON.stringify({
+      route: req.routeOptions.url,
+      status: res.statusCode,
+      ms: Math.round(res.elapsedTime),
+    }),
+  );
+});
 app.addHook("onSend", async (req, res, payload) => {
   res.header("Cache-Control", "no-store");
   return payload;
@@ -70,20 +100,18 @@ app.setErrorHandler((e: any, req, res) => {
             : 503;
   if (code === 503)
     console.error("Request unavailable", req.routeOptions.url, e.name);
-  res
-    .status(code)
-    .send({
-      error:
-        code === 409
-          ? "Another payment is pending. Check its hash."
-          : code === 429
-            ? "Slow down and retry shortly."
-            : code === 400
-              ? "Invalid request. Check amounts, memo and addresses."
-              : code === 422
-                ? e.message
-                : "Service unavailable. Check status before retrying.",
-    });
+  res.status(code).send({
+    error:
+      code === 409
+        ? "Another payment is pending. Check its hash."
+        : code === 429
+          ? "Slow down and retry shortly."
+          : code === 400
+            ? "Invalid request. Check amounts, memo and addresses."
+            : code === 422
+              ? e.message
+              : "Service unavailable. Check status before retrying.",
+  });
 });
 app.get("/health/ready", { config: { rateLimit: false } }, async () => {
   await sql`select 1`;
@@ -106,9 +134,8 @@ app.get("/v1/balances/:source", async (req) => {
     })),
   };
 });
-app.post("/v1/setup", async (req) => {
-  const i = setupInput.parse(req.body),
-    sponsored = i.owner !== i.payer;
+async function prepareSetup(i: z.infer<typeof setupInput>) {
+  const sponsored = i.owner !== i.payer;
   const [a, d, l] = await Promise.all([
     account(i.payer, true),
     account(i.owner, true),
@@ -137,6 +164,19 @@ app.post("/v1/setup", async (req) => {
     reserve: fmt(l.reserve),
     signers: [...new Set([i.payer, i.owner])],
   };
+}
+app.post("/v1/setup", async (req) => prepareSetup(setupInput.parse(req.body)));
+app.post("/v1/setup/verify", async (req) => {
+  const { intent, details, xdr, reserve } = setupVerification.parse(req.body);
+  const current = await prepareSetup(intent);
+  check(
+    current.reserve === reserve &&
+      current.details.sequence === details.sequence &&
+      current.details.feePerOp === details.feePerOp,
+    "Setup changed. Request a new setup.",
+  );
+  const tx = verifySetup(xdr, { ...details, ...intent }, current.signers);
+  return { hash: hex(tx.hash()), signers: current.signers, reserve };
 });
 async function market(i: Intent) {
   const [r] = await Promise.all([prices(), noOffers(i.source)]);
@@ -148,9 +188,21 @@ async function quote(raw: unknown, capacity: boolean) {
   return route(s, i, () => market(i), paths(i.receiveAsset), capacity);
 }
 const costly = { config: { rateLimit: { max: 12, timeWindow: 60000 } } };
-app.post("/v1/capacity", costly, async (req) => ({
-  indicative: await quote(req.body, true),
-}));
+app.post("/v1/capacity", costly, async (req) => {
+  const i = input.parse(req.body),
+    s = await snapshot(i);
+  const r = await market(i);
+  const value =
+    coins.reduce(
+      (sum, c) => sum + (s.funds[c].enabled ? s.funds[c].free * r[c] : 0n),
+      0n,
+    ) / scale;
+  return {
+    indicative: await route(s, i, async () => r, paths(i.receiveAsset), true),
+    portfolioUSD:
+      String(value / scale) + "." + String(value % scale).padStart(7, "0"),
+  };
+});
 app.post("/v1/quotes", costly, async (req) => {
   const p = (await quote(req.body, false)) as Plan;
   const hash = hex(build(p).hash());
@@ -263,22 +315,51 @@ async function reconcile(row: any) {
         credit: o.amount,
         output: o.asset_code ?? "XLM",
       }));
+      receipt.debits = actualDebits(row.plan, receipt.operations);
     }
-  } else if (l && l.at > Number(row.expires) + 5) status = "expired";
+  } else if (
+    l &&
+    l.at > Number(row.expires) + 5 &&
+    (await absentAfter(row.hash, Number(row.expires)))
+  )
+    status = "expired";
   else if (status === "pending") status = "unknown";
   const [updated] =
     await sql`update payments set status=${status},receipt=${receipt ? sql.json(receipt) : null} where id=${row.id} and status=${row.status} returning *`;
   return view(updated ?? (await find(row.id)));
 }
 app.post("/v1/submit", async (req) => {
-  const b = envelope.parse(req.body),
+  const b = envelope
+      .extend({ retry: z.boolean().default(false) })
+      .parse(req.body),
     row = await find(b.id);
-  if (!["quoted", "built"].includes(row.status)) return view(row);
+  if (["confirmed", "failed", "expired"].includes(row.status)) return view(row);
+  if (row.status === "pending" || (row.status === "unknown" && !b.retry))
+    return view(row);
+  check(process.env.RELAY_DISABLED !== "true", "Payment relay is paused.");
+  check(
+    row.status === "built" || row.status === "unknown",
+    "Build this quote first.",
+  );
   const tx = verify(b.xdr, row.plan, row.plan.intent, true);
   check(hex(tx.hash()) === row.hash, "Hash mismatch.");
+  const fingerprint = digest(b.xdr);
+  if (row.status === "unknown") {
+    check(
+      row.envelope_digest === fingerprint,
+      "Retry requires the identical signed envelope.",
+    );
+    const state = await reconcile(row);
+    if (
+      state.status !== "unknown" ||
+      row.attempts >= 3 ||
+      now() < Number(row.attempted_at) + 10
+    )
+      return state;
+  }
   await fresh(row.plan);
   const [pending] =
-    await sql`update payments set status='pending' where id=${row.id} and status='built' returning *`;
+    await sql`update payments set status='pending',envelope_digest=${fingerprint},attempts=attempts+1,attempted_at=${now()} where id=${row.id} and status=${row.status} and attempts=${row.attempts} and expires>${now() + 3} returning *`;
   if (!pending) return view(await find(row.id));
   try {
     await fetch(horizon + "/transactions", {
@@ -305,13 +386,18 @@ const worker = setInterval(async () => {
   if (running) return;
   running = true;
   try {
-    const pending =
-      await sql`select * from payments where status in ('pending','unknown') order by expires limit 15`;
-    for (const row of pending)
-      await reconcile(row).catch(() =>
-        console.error("Reconciliation deferred"),
-      );
-    await sql`delete from payments where expires<${now() - 86400} and status not in ('pending','unknown')`;
+    await sql.begin(async (lock) => {
+      const [job] =
+        await lock`select pg_try_advisory_xact_lock(78090311) as acquired`;
+      if (!job.acquired) return;
+      const pending =
+        await lock`select * from payments where status in ('pending','unknown') order by expires limit 15`;
+      for (const row of pending)
+        await reconcile(row).catch(() =>
+          console.error("Reconciliation deferred"),
+        );
+      await lock`delete from payments where expires<${now() - 86400} and status not in ('pending','unknown')`;
+    });
   } catch {
     console.error("Database unavailable");
   } finally {
@@ -319,8 +405,10 @@ const worker = setInterval(async () => {
   }
 }, 15000);
 await app.listen({ port: Number(process.env.PORT || 8080), host: "0.0.0.0" });
-process.on("SIGTERM", async () => {
+export async function shutdown() {
+  process.off("SIGTERM", shutdown);
   clearInterval(worker);
   await app.close();
   await sql.end();
-});
+}
+process.once("SIGTERM", shutdown);

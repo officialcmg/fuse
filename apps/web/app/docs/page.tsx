@@ -42,8 +42,9 @@ const {xdr} = await post('/build', {id})`}</pre>
           strings with up to seven decimal places. Supply a text memo up to 28
           bytes or an unsigned decimal ID. Check exchange requirements
           separately. A quote lasts 75 seconds. The estimated capacity from POST
-          /capacity accepts the same intent and may count overlapping liquidity.
-          Always get a firm plan.
+          /capacity accepts the same intent. It returns portfolioUSD before user
+          exclusions and indicative output using disjoint markets. Always get a
+          firm plan.
         </p>
         <h2>Verify before signing</h2>
         <p>
@@ -72,7 +73,16 @@ const receipt = await fetch(base + '/status/' + hash)
           reconciliation. Never create a replacement while the first payment
           could settle. Included failures may consume fees. You can also submit
           directly through Stellar. Check the ledger explorer after API records
-          expire in 24 hours.
+          expire in 24 hours. For unknown status, retry only the identical
+          signed XDR with retry set to true. The relay rechecks the hash and
+          permits at most three attempts with ten seconds between them while
+          valid. The web app holds that envelope only in memory.
+        </p>
+        <p>
+          Public access is limited to 60 requests per minute per IP and 12 on
+          quote and capacity routes. Registered server integrations may supply
+          X-API-Key for usage accounting. Never embed a developer credential in
+          a browser.
         </p>
         <h2>Accounts and reserves</h2>
         <p>
@@ -85,8 +95,9 @@ const receipt = await fetch(base + '/status/' + hash)
           POST /setup accepts payer, owner and coin. When the payer differs from
           the owner, both sign. The payer reserves XLM until sponsorship ends.
           Review the reserve and maximum trust limit, recheck that the line is
-          absent and avoid concurrent edits. Submit setup separately through
-          Stellar. It never sends the payment.
+          absent and avoid concurrent edits. POST /setup/verify with intent,
+          details, reserve and signed xdr immediately before submitting. Submit
+          setup separately through Stellar. It never sends the payment.
         </p>
         {coins.map((c) => (
           <pre key={c}>

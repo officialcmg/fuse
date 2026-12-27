@@ -37,9 +37,12 @@ OpenAPI v1 covers assets, balances, capacity, quotes, unsigned builds, optional 
 - [x] Verify sequential execution against Stellar Core. Standard RPC simulateTransaction cannot simulate a classic multi-operation payment.
 - [x] Use Z3 for exact settlement, caps, rounding, reserves and intermediate capacity. Model retry safety in TLA+. Connect models to actual planner and XDR tests with property testing and counterexample fixtures.
 - [x] Build API, independent verifier and app. Exercise sender setup, sponsored recipient consent, signature rejection, forbidden operations, sequence races and duplicate requests.
-- [ ] Test interactive Varial, xBull and LOBSTR approval, network checks and receipt reconstruction. Run authorized mainnet transfers and compare quoted versus actual inputs.
-- [ ] Configure production domains, private database, migrations, rate limits, redacted monitoring, redundancy, health checks, backup restoration and rollback. Verify Git deployments and isolation of private files.
-- [ ] Complete security review and fresh-clone instructions. Keep source private until owner authorizes publication. Full Orbit requires public source before submission.
+- [x] Test simulated Varial, xBull and LOBSTR extension approvals through the production browser bundle. Exercise rejection, wrong network, guided wallet-native setup and actual versus estimated debits.
+- [ ] Verify interactive approvals in installed wallet extensions and compare authorized mainnet transfers with ledger receipts. No funded payment has been authorized.
+- [x] Deploy through private GitHub main to Vercel and Railway. Configure DNS, TLS, private database connection, migrations, IP limits, redacted request timings, job lock, optional developer key accounting, health check and secondary path lookup. Test restore and prior-image startup on disposable infrastructure.
+- [ ] Validate provider-managed production backup schedules, isolated production backup recovery, alert delivery and production rollback. The service runs with one API instance and one database. Secondary Horizon lookup only covers path fallback and corroborating expiry.
+- [x] Review signing boundaries, setup permissions, retry safety, dependency audit and deployment context. Document fresh-clone steps in README. No previous independent audit ledger was available for this review.
+- [ ] Obtain external review before broad release. Keep source private until owner authorizes publication. Full Orbit requires public source before submission.
 
 ### Implementation evidence
 
@@ -47,3 +50,12 @@ OpenAPI v1 covers assets, balances, capacity, quotes, unsigned builds, optional 
 - `tests/payment.test.ts` checks randomized amounts, XDR, signed envelopes, account changes, missing routes and rejected price inputs. Z3 checks integer lemmas and a missing-fee counterexample. TLC explored 36 states for one intent with an authoritative ledger, up to three relay attempts and replacement after definitive expiry. These are bounded checks and arithmetic proofs, not an end-to-end proof.
 - `tests/api.ts` exercised the live HTTP layer and disposable PostgreSQL with intercepted network responses. Duplicate submits produced one relay call. A timeout reconciled to a confirmed receipt. A separate read-only mainnet test built and verified unsigned XDR.
 - Browser smoke checks exercised 1280, 390 and 320 pixel layouts, settings, memo entry, wallet picker and documentation. Production dependency audit reported no known issues after updating overrides.
+
+### Follow-up checks
+
+- Nine automated payment tests cover partial and alternative routes, conflict-free capacity and calibrated slippage. Ordered endpoints, quarters, equal and weighted splits form a bounded search. The planner cannot promise a global optimum. The user ceiling limits the adjustment for reference deviation, recent price movement, route length and ledger age. The adjustment freezes before approval.
+- The app offers permanent setup in the connected wallet with issuer and locked reserve, then refreshes and requotes. For a blocked recipient, switching to XLM clears the previous amount. Sponsored setup requires both signatures and a fresh state and reserve check. No setup performs cleanup.
+- The relay stores a digest of the signed envelope. Tests stop and reopen the HTTP service and database pool after a lost response, block replacement, race identical retries and exercise expiry. The model abstracts restart as loss of the pending response and treats a single envelope as immutable. A new quote never authorizes a second relay while the first remains unresolved.
+- Checked the private repository flag, Docker context allowlist, Git deployment status, database readiness and the API's mainnet unsigned build. The first hosted Core run exposed a readiness race. Waiting for account ingestion fixed it and CI passed on cc37b56.
+- A pg_dump archive of the disposable database was restored to a different database. The previous API container passed readiness using that restore. No production data was copied or rolled back.
+- The focused source review tightened signature hints, canonical envelope encoding and both required setup signers. Private keys and signed envelopes are excluded from persistent storage. Route logs omit bodies and addresses. No developer credentials were issued.

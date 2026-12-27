@@ -132,6 +132,43 @@ export function sane(r: Rates, c: Coin, d: Coin, cost: bigint, out: bigint) {
     b = out * r[d];
   return cost > 0n && out > 0n && a >= b * 97n && a <= b * 103n;
 }
+// The route class and user limit are hard ceilings. Freeze the selected tolerance in XDR.
+const observations: { at: number; rates: Rates }[] = [];
+export function observe(rates: Rates) {
+  const at = now();
+  while (observations.length && observations[0].at < at - 120)
+    observations.shift();
+  observations.push({ at, rates });
+  return rates;
+}
+export function calibrated(
+  path: Coin[],
+  limit: number,
+  impact: number,
+  movement: number,
+  age: number,
+) {
+  const floor = path.includes("XLM") ? 15 : path.includes("EURC") ? 6 : 2;
+  return Math.min(
+    tolerance(path, limit),
+    floor +
+      Math.ceil(impact / 5) +
+      Math.ceil(movement) +
+      Math.ceil(Math.max(0, age) / 2) +
+      2 * (path.length - 2),
+  );
+}
+function volatility(path: Coin[], r: Rates) {
+  return Math.max(
+    0,
+    ...observations.flatMap((o) =>
+      path.map((c) => Math.abs(Number(((o.rates[c] - r[c]) * 10000n) / r[c]))),
+    ),
+  );
+}
+function edges(path: Coin[]) {
+  return path.slice(1).map((a, j) => [a, path[j]].sort().join("/"));
+}
 function orders<T>(a: T[]): T[][] {
   return a.length
     ? a.flatMap((x) => orders(a.filter((y) => x !== y)).map((r) => [x, ...r]))
@@ -190,66 +227,166 @@ export async function route(
     ]);
   const sources = coins.filter((c) => c !== d && free[c] > 0n);
   const r = await prices();
+  const need = due - direct;
   const caps = await Promise.all(
     sources.map(async (c) => {
       const budget = (free[c] * 10000n) / (10000n + BigInt(i.maxSlippageBps));
-      const n = capacity
+      let n = capacity
         ? budget
-        : min(budget, ((due - direct) * r[d] * 104n) / (100n * r[c]) + 1n);
-      const routes = n ? await lookup(c, n, "send") : [];
-      const safe = routes.filter((q) => sane(r, c, d, q.cost, q.out));
-      return { c, limit: safe.reduce((m, q) => (q.out > m ? q.out : m), 0n) };
-    }),
-  );
-  if (capacity)
-    return fmt(min(max, free[d] + caps.reduce((v, x) => v + x.limit, 0n)));
-  const cache = new Map<string, Promise<Route[]>>();
-  const candidates = await Promise.all(
-    orders(caps.filter((x) => x.limit)).map(async (order) => {
-      let need = due - direct,
-        score = 0n;
-      const legs = [...fixed],
-        used = new Set<string>();
-      for (const { c, limit } of order) {
-        if (!need) break;
-        const n = min(limit, need),
-          key = c + ":" + n;
-        if (!cache.has(key)) cache.set(key, lookup(c, n, "receive"));
-        for (const q of await cache.get(key)!) {
-          const path = [c, ...q.path, d],
-            bps = tolerance(path, i.maxSlippageBps),
-            cap = ceiling(q.cost, bps);
-          const pairs = path
-            .slice(1)
-            .map((a, j) => [a, path[j]].sort().join("/"));
-          if (
-            q.out !== n ||
-            cap > free[c] ||
-            pairs.some((k) => used.has(k)) ||
-            !sane(r, c, d, q.cost, n) ||
-            !sane(r, c, d, cap, n)
-          )
-            continue;
-          pairs.forEach((k) => used.add(k));
-          legs.push({
-            coin: c,
-            path: q.path,
-            bps,
-            cap: fmt(cap),
-            estimate: fmt(q.cost),
-            output: fmt(n),
-          });
-          score += q.cost * r[c] + s.fee * r.XLM;
-          need -= n;
-          break;
-        }
+        : min(budget, (need * r[d] * 104n) / (100n * r[c]) + 1n);
+      // Thin books can reject a full-balance probe but serve smaller allocations.
+      let options: Route[] = [];
+      for (let attempt = 0; attempt < 3 && n > 0n; attempt++, n /= 2n) {
+        options = (await lookup(c, n, "send")).filter(
+          (q) => q.cost === n && sane(r, c, d, q.cost, q.out),
+        );
+        if (options.length) break;
       }
-      return need ? null : { legs, score };
+      return {
+        c,
+        options,
+        limit: options.reduce((m, q) => (q.out > m ? q.out : m), 0n),
+      };
     }),
   );
-  const best = candidates
-    .filter((x) => x !== null)
-    .sort((a, b) => (a.score < b.score ? -1 : a.score > b.score ? 1 : 0))[0];
+  if (capacity) {
+    function explore(idx: number, used: string[]): bigint {
+      if (idx === caps.length) return 0n;
+      const { c, options } = caps[idx];
+      let best = explore(idx + 1, used);
+      for (const q of options) {
+        const pairs = edges([c, ...q.path, d]);
+        if (pairs.some((k) => used.includes(k))) continue;
+        const sum = q.out + explore(idx + 1, [...used, ...pairs]);
+        if (sum > best) best = sum;
+      }
+      return best;
+    }
+    const room =
+      i.mode === "single" ? (s.funds[d].enabled ? s.funds[d].room : 0n) : max;
+    const canReceive = s.recipient[d].enabled ? s.recipient[d].room : 0n;
+    if (
+      s.funds.XLM.free < s.fee * 4n + units(i.protect.XLM ?? "0") ||
+      now() - s.at > 20
+    )
+      return fmt(0n);
+    return fmt(min(canReceive, free[d] + min(room, explore(0, []))));
+  }
+  // Enumerate endpoints, balanced splits and quarter splits. Dedupe requests across orders.
+  const eligible = caps.filter((x) => x.limit > 0n);
+  type Allocation = { c: Coin; n: bigint };
+  const splits = new Map<string, Allocation[]>();
+  function add(allocation: Allocation[]) {
+    if (allocation.reduce((v, x) => v + x.n, 0n) !== need) return;
+    const a = allocation
+      .filter((x) => x.n > 0n)
+      .sort((x, y) => coins.indexOf(x.c) - coins.indexOf(y.c));
+    splits.set(a.map((x) => x.c + x.n).join(), a);
+  }
+  for (const order of orders(eligible)) {
+    let left = need;
+    add(
+      order.map(({ c, limit }) => {
+        const n = min(limit, left);
+        left -= n;
+        return { c, n };
+      }),
+    );
+    for (let count = 2; count <= order.length; count++) {
+      const subset = order.slice(0, count);
+      for (const weights of count === 2
+        ? [
+            [1, 1],
+            [1, 3],
+          ]
+        : [
+            [1, 1, 1],
+            [2, 1, 1],
+          ]) {
+        const denominator = BigInt(weights.reduce((a, b) => a + b));
+        let remainder = need;
+        const a = subset.map(({ c }, j) => {
+          const n =
+            j === count - 1
+              ? remainder
+              : (need * BigInt(weights[j])) / denominator;
+          remainder -= n;
+          return { c, n };
+        });
+        if (a.every(({ n }, j) => n <= subset[j].limit)) add(a);
+      }
+    }
+  }
+  const requests = new Map<string, Allocation>();
+  for (const a of splits.values())
+    for (const leg of a) requests.set(leg.c + leg.n, leg);
+  const quotes = new Map<string, Route[]>();
+  const queue = [...requests.values()];
+  await Promise.all(
+    Array.from({ length: 5 }, async () => {
+      for (let next = queue.shift(); next; next = queue.shift()) {
+        const { c, n } = next;
+        quotes.set(c + n, await lookup(c, n, "receive"));
+      }
+    }),
+  );
+  const candidates: { legs: Leg[]; score: bigint }[] = [];
+  function combine(
+    a: Allocation[],
+    legs: Leg[],
+    used: string[],
+    score: bigint,
+  ) {
+    if (!a.length) {
+      candidates.push({ legs, score });
+      return;
+    }
+    const [{ c, n }, ...rest] = a;
+    for (const q of quotes.get(c + n) ?? []) {
+      const path = [c, ...q.path, d],
+        pairs = edges(path);
+      if (
+        pairs.some((k) => used.includes(k)) ||
+        q.out !== n ||
+        !sane(r, c, d, q.cost, n)
+      )
+        continue;
+      const impact = Math.abs(
+        Number(((q.cost * r[c] - n * r[d]) * 10000n) / (n * r[d])),
+      );
+      const bps = calibrated(
+        path,
+        i.maxSlippageBps,
+        impact,
+        volatility(path, r),
+        now() - s.at,
+      );
+      const cap = ceiling(q.cost, bps);
+      if (cap > free[c] || !sane(r, c, d, cap, n)) continue;
+      const leg = {
+        coin: c,
+        path: q.path,
+        bps,
+        cap: fmt(cap),
+        estimate: fmt(q.cost),
+        output: fmt(n),
+      };
+      combine(
+        rest,
+        [...legs, leg],
+        [...used, ...pairs],
+        score + q.cost * r[c] + s.fee * r.XLM,
+      );
+    }
+  }
+  for (const a of splits.values()) combine(a, fixed, [], 0n);
+  const best = candidates.sort((a, b) =>
+    a.score < b.score
+      ? -1
+      : a.score > b.score
+        ? 1
+        : a.legs.length - b.legs.length,
+  )[0];
   check(
     best,
     "No safe route. Check available balances, price limits or try a smaller payment.",

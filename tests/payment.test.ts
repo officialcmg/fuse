@@ -180,3 +180,47 @@ test("reject depegs and repeated markets", async () => {
     ),
   );
 });
+import { calibrated } from "../apps/api/router.ts";
+test("joint search prefers a cheaper partial allocation and backtracks to a second path", async () => {
+  const s = snapshot();
+  s.funds.USDC.free = 0n;
+  const i = { ...intent, receiveAmount: "10" };
+  const p = (await route(
+    s,
+    i,
+    async () => rates,
+    async (c, n, kind) => {
+      if (kind === "send") return [{ out: n, cost: n, path: [] }];
+      const cost = n === units("5") ? n : n + n / 100n;
+      return [
+        { out: n, cost, path: ["PYUSD"] },
+        ...(c === "XLM"
+          ? [{ out: n, cost: cost + 100n, path: [] as const }]
+          : []),
+      ] as any;
+    },
+  )) as Plan;
+  assert.equal(p.legs.length, 2);
+  assert(p.legs.every((l) => l.output === fmt(units("5"))));
+  assert.deepEqual(p.legs.find((l) => l.coin === "XLM")?.path, []);
+});
+test("capacity cannot double count the shared PYUSD/USDC book", async () => {
+  const amount = await route(
+    snapshot(),
+    intent,
+    async () => rates,
+    async (c, n) => [{ out: n, cost: n, path: ["PYUSD"] }],
+    true,
+  );
+  assert(
+    typeof amount === "string" &&
+      units(amount) <= units("13") &&
+      units(amount) > units("12"),
+  );
+});
+test("observed price impact, movement and age adjust tolerance within hard caps", () => {
+  const baseline = calibrated(["XLM", "USDC"], 75, 0, 0, 0);
+  assert(calibrated(["XLM", "USDC"], 75, 10, 5, 4) > baseline);
+  assert.equal(calibrated(["XLM", "USDC"], 4, 300, 80, 20), 4);
+  assert.equal(calibrated(["PYUSD", "USDC"], 75, 300, 80, 20), 10);
+});

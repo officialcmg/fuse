@@ -10,7 +10,15 @@ import {
   type Intent,
   type Coin,
 } from "@fuse/core";
-import { now, table, type Rates, type Lookup, type Route } from "./router.ts";
+import {
+  observe,
+  now,
+  table,
+  type Rates,
+  type Lookup,
+  type Route,
+} from "./router.ts";
+import { Networks } from "@stellar/stellar-sdk";
 export const horizon = "https://horizon.stellar.org";
 async function read(url: string, missing = false) {
   const res = await fetch(url, {
@@ -24,8 +32,27 @@ async function read(url: string, missing = false) {
 }
 export const query = (path: string, missing = false) =>
   read(horizon + path, missing);
-export async function ledger() {
-  const l = (await query("/ledgers?order=desc&limit=1"))._embedded.records[0];
+const secondary = "https://horizon.stellar.lobstr.co";
+let checkedUntil = 0;
+async function backup(path: string) {
+  if (now() >= checkedUntil) {
+    check(
+      (await read(secondary + "/")).network_passphrase === Networks.PUBLIC,
+      "Incorrect secondary network.",
+    );
+    checkedUntil = now() + 60;
+  }
+  return read(secondary + path, true);
+}
+export async function absentAfter(hash: string, expires: number) {
+  const copy = await ledger(true);
+  return (
+    copy.at > expires + 5 && (await backup("/transactions/" + hash)) === null
+  );
+}
+export async function ledger(alternate = false) {
+  const l = (await (alternate ? backup : query)("/ledgers?order=desc&limit=1"))
+    ._embedded.records[0];
   const at = Math.floor(Date.parse(l.closed_at) / 1000);
   check(now() - at <= 20 && at <= now() + 5, "Stale ledger.");
   return {
@@ -138,7 +165,7 @@ export function prices() {
         read(
           "https://api.kraken.com/0/public/Ticker?pair=XLMUSD,USDCUSD,EURUSD,PYUSDUSD",
         ),
-      ]).then(([a, b]) => references(a.data.rates, b.result)),
+      ]).then(([a, b]) => observe(references(a.data.rates, b.result))),
     };
   return cached.value;
 }
@@ -164,7 +191,11 @@ export function paths(d: Coin): Lookup {
       params.set(prefix + "_asset_code", a);
       params.set(prefix + "_asset_issuer", issuers[a]);
     }
-    const data = await query("/paths/strict-" + kind + "?" + params);
+    const endpoint = "/paths/strict-" + kind + "?" + params;
+    const data = await query(endpoint).catch(async () => {
+      await ledger(true);
+      return backup(endpoint);
+    });
     const routes: Route[] = [];
     for (const v of data._embedded.records) {
       const match = (s: string, x: Coin) =>
@@ -178,7 +209,7 @@ export function paths(d: Coin): Lookup {
         !match("source", c) ||
         !match("destination", d) ||
         path.length > 2 ||
-        path.includes(undefined as any) ||
+        path.some((c) => !c) ||
         new Set([c, ...path, d]).size !== path.length + 2
       )
         continue;

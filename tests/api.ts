@@ -7,6 +7,10 @@ const key = Keypair.random(),
   source = key.publicKey(),
   destination = Keypair.random().publicKey();
 const request = globalThis.fetch;
+const clock = Date.now;
+let offset = 0;
+Date.now = () => clock() + offset;
+const receiver = Keypair.random();
 let posts = 0,
   sequence = "43",
   included = false;
@@ -15,6 +19,8 @@ process.env.DATABASE_URL =
   "postgres://postgres:fuse-local@127.0.0.1:18574/postgres";
 globalThis.fetch = async (url, opts) => {
   const path = new URL(String(url)).pathname;
+  if (path === "/")
+    return Response.json({ network_passphrase: Networks.PUBLIC });
   if (path === "/ledgers")
     return Response.json({
       _embedded: {
@@ -70,7 +76,7 @@ globalThis.fetch = async (url, opts) => {
       : new Response("", { status: 404 });
   throw Error("Unexpected provider");
 };
-await import("../apps/api/main.ts");
+let api = await import("../apps/api/main.ts");
 async function call(path: string, data?: unknown, expected = 200) {
   const r = await request(
     "http://127.0.0.1:18577/v1/" + path,
@@ -93,6 +99,27 @@ try {
     receiveAmount: "2",
     receiveAsset: "XLM",
   };
+  const setupIntent = {
+    owner: receiver.publicKey(),
+    payer: source,
+    coin: "USDC",
+  };
+  const setup = await call("setup", setupIntent);
+  const trust = TransactionBuilder.fromXDR(setup.xdr, Networks.PUBLIC);
+  trust.sign(key);
+  const setupBody = {
+    intent: setupIntent,
+    details: setup.details,
+    reserve: setup.reserve,
+  };
+  await call("setup/verify", { ...setupBody, xdr: trust.toXDR() }, 422);
+  trust.sign(receiver);
+  await call("setup/verify", { ...setupBody, xdr: trust.toXDR() });
+  await call(
+    "setup/verify",
+    { ...setupBody, xdr: trust.toXDR(), reserve: "0" },
+    422,
+  );
   const { id, plan, hash } = await call("quotes", intent);
   sequence = "44";
   await call("build", { id }, 422);
@@ -105,16 +132,45 @@ try {
   const signed = { id, xdr: t.toXDR() };
   await Promise.all([call("submit", signed), call("submit", signed)]);
   assert.equal(posts, 1);
+  // Recreate the service with no in-memory state after losing the relay response.
+  await api.shutdown();
+  api = await import("../apps/api/main.ts" + "?restarted=1");
   assert.equal((await call("status/" + hash)).status, "unknown");
+  await call("quotes", { ...intent, receiveAmount: "3" }, 422);
+  await call("submit", { ...signed, retry: true });
+  assert.equal(posts, 1);
+  offset = 12000;
+  await Promise.all([
+    call("submit", { ...signed, retry: true }),
+    call("submit", { ...signed, retry: true }),
+  ]);
+  assert.equal(posts, 2);
   included = true;
   const status = await call("status/" + hash);
   assert.equal(status.status, "confirmed");
   assert.equal(status.receipt.operations[0].debit, "2");
   await call("submit", signed);
-  assert.equal(posts, 1);
+  assert.equal(posts, 2);
+  included = false;
+  const next = await call("quotes", { ...intent, receiveAmount: "3" });
+  const tx = TransactionBuilder.fromXDR(
+    (await call("build", { id: next.id })).xdr,
+    Networks.PUBLIC,
+  );
+  tx.sign(key);
+  const second = { id: next.id, xdr: tx.toXDR() };
+  await call("submit", second);
+  offset += 110000;
+  assert.equal((await call("status/" + next.hash)).status, "expired");
+  assert.equal(
+    (await call("submit", { ...second, retry: true })).status,
+    "expired",
+  );
+  assert.equal(posts, 3);
+  await call("quotes", intent);
   console.log(
     "HTTP, signature, sequence race, duplicate, timeout and receipt passed",
   );
 } finally {
-  process.kill(process.pid, "SIGTERM");
+  await api.shutdown();
 }

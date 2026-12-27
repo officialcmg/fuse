@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import {
+  issuers,
   coins,
   input,
   check,
@@ -60,6 +61,7 @@ type Status = {
   receipt?: {
     ledger: number;
     fee: string;
+    debits?: { coin: Coin; amount: string; estimate: string; cap: string }[];
     operations: {
       asset: string;
       debit: string;
@@ -86,46 +88,79 @@ function stored(): string[] {
     return [];
   }
 }
+async function waitForWallet<T>(action: Promise<T>, ms = 35000) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      action,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () =>
+            reject(
+              Error(
+                "Wallet timed out. Check the extension is installed and unlocked, then try again.",
+              ),
+            ),
+          ms,
+        );
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 export default function Home() {
-  const [tab, T] = useState("Send"),
-    [modal, M] = useState(""),
-    [busy, B] = useState(""),
-    [error, E] = useState(""),
-    [connected, W] = useState<Connected>(),
-    [balances, F] = useState<Balance[]>([]),
-    [amount, A] = useState("20.00"),
-    [coin, C] = useState<Coin>("USDC"),
-    [destination, D] = useState(""),
-    [memo, H] = useState(""),
-    [memoType, Y] = useState("text"),
-    [memoOpen, O] = useState(false),
-    [mode, G] = useState("single"),
-    [exclude, U] = useState<Coin[]>([]),
-    [protect, P] = useState<Partial<Record<Coin, string>>>({}),
-    [bps, L] = useState(75),
-    [quote, Q] = useState<Quote>(),
-    [clock, K] = useState(0),
-    [status, S] = useState<Status>(),
-    [history, J] = useState<string[]>([]),
-    [copied, V] = useState(false),
-    [capacity, R] = useState("");
+  const [tab, setTab] = useState("Send"),
+    [modal, setModal] = useState(""),
+    [busy, setBusy] = useState(""),
+    [error, setError] = useState(""),
+    [connected, setConnected] = useState<Connected>(),
+    [balances, setBalances] = useState<Balance[]>([]),
+    [amount, setAmount] = useState("20.00"),
+    [coin, setCoin] = useState<Coin>("USDC"),
+    [destination, setDestination] = useState(""),
+    [memo, setMemo] = useState(""),
+    [memoType, setMemoType] = useState("text"),
+    [memoOpen, setMemoOpen] = useState(false),
+    [mode, setMode] = useState("single"),
+    [exclude, setExclude] = useState<Coin[]>([]),
+    [protect, setProtect] = useState<Partial<Record<Coin, string>>>({}),
+    [bps, setBps] = useState(75),
+    [quote, setQuote] = useState<Quote>(),
+    [clock, setClock] = useState(0),
+    [status, setStatus] = useState<Status>(),
+    [history, setHistory] = useState<string[]>([]),
+    [copied, setCopied] = useState(false),
+    [baseReserve, setReserve] = useState(""),
+    [capacity, setCapacity] = useState<{
+      indicative: string;
+      portfolioUSD: string;
+    }>();
+  const retry = useRef<{
+    hash: string;
+    id: string;
+    xdr: string;
+    until: number;
+    next: number;
+    left: number;
+  } | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const source = connected?.address || "";
   const remaining = quote ? quote.plan.expires - clock : 0;
   const pending = status && !terminal(status.status);
   useEffect(() => {
-    J(stored());
+    setHistory(stored());
     const last = stored()[0];
     if (last)
       api("status/" + last)
         .then((s) => {
-          if (!terminal(s.status)) S(s);
+          if (!terminal(s.status)) setStatus(s);
         })
         .catch(() => {});
     const q = new URLSearchParams(location.search);
-    if (q.has("to")) D(q.get("to") || "");
-    if (coins.includes(q.get("asset") as Coin)) C(q.get("asset") as Coin);
-    if (q.has("amount")) A(q.get("amount") || "");
+    if (q.has("to")) setDestination(q.get("to") || "");
+    if (coins.includes(q.get("asset") as Coin)) setCoin(q.get("asset") as Coin);
+    if (q.has("amount")) setAmount(q.get("amount") || "");
   }, []);
   useEffect(() => {
     if (modal) dialog.current?.showModal();
@@ -133,49 +168,81 @@ export default function Home() {
   }, [modal]);
   useEffect(() => {
     if (!quote) return;
-    const timer = setInterval(() => K(Math.floor(Date.now() / 1000)), 1000);
+    const timer = setInterval(
+      () => setClock(Math.floor(Date.now() / 1000)),
+      1000,
+    );
     return () => clearInterval(timer);
   }, [quote]);
   useEffect(() => {
-    if (!pending) return;
+    if (!pending) {
+      retry.current = null;
+      return;
+    }
+    let checking = false;
     const timer = setInterval(async () => {
+      if (checking) return;
       try {
-        const s = await api("status/" + status.hash);
+        checking = true;
+        let s = await api("status/" + status.hash);
+        const saved = retry.current;
+        if (
+          saved &&
+          saved.hash === status.hash &&
+          saved.left > 0 &&
+          s.status === "unknown" &&
+          Date.now() >= saved.next &&
+          Date.now() < saved.until
+        ) {
+          saved.next = Date.now() + 15000;
+          saved.left--;
+          s = await api("submit", {
+            id: saved.id,
+            xdr: saved.xdr,
+            retry: true,
+          });
+        }
+        if (saved && Date.now() >= saved.until) retry.current = null;
         if (terminal(s.status)) {
-          S(s);
+          setStatus(s);
           clearInterval(timer);
           if (source) refresh(source).catch(() => {});
         }
-      } catch {}
+      } catch {
+      } finally {
+        checking = false;
+      }
     }, 4500);
     return () => clearInterval(timer);
   }, [status, source]);
   useEffect(() => {
-    R("");
+    setCapacity(undefined);
   }, [coin, amount, destination, source, mode, protect, exclude, bps]);
   function open(m: string) {
-    E("");
-    M(m);
+    setError("");
+    setModal(m);
   }
   async function run(label: string, fn: () => Promise<void>) {
     if (busy) return;
-    E("");
-    B(label);
+    setError("");
+    setBusy(label);
     try {
       await fn();
     } catch (e) {
-      E(
+      setError(
         e instanceof Error
           ? e.message
           : "Wallet unavailable or request declined.",
       );
     } finally {
-      B("");
+      setBusy("");
     }
   }
   async function refresh(address: string) {
     const data = await api("balances/" + address);
-    F(data.balances);
+    setReserve(data.baseReserve);
+    setBalances(data.balances);
+    return data.balances as Balance[];
   }
   function intent() {
     const parsed = input.safeParse({
@@ -195,10 +262,28 @@ export default function Home() {
     return parsed.data;
   }
   async function review() {
-    const i = intent(),
-      q = await api("quotes", i);
+    const i = intent();
+    if (
+      i.mode === "single" &&
+      coin !== "XLM" &&
+      !balances.some((b) => b.coin === coin && b.enabled)
+    ) {
+      open("Enable " + coin);
+      return;
+    }
+    return requestPlan(i);
+  }
+  async function requestPlan(i: Intent) {
+    const q = await api("quotes", i);
     validate(q.plan, i);
     const latest = await api("balances/" + source);
+    const native = latest.balances.find((b: Balance) => b.coin === "XLM");
+    check(
+      native &&
+        units(native.available) >=
+          BigInt(q.plan.fee) + units(i.protect.XLM || "0"),
+      "Insufficient XLM for network fees.",
+    );
     for (const l of q.plan.legs) {
       const balance = latest.balances.find((b: Balance) => b.coin === l.coin);
       check(
@@ -210,8 +295,8 @@ export default function Home() {
         "Balance changed. Refresh your quote.",
       );
     }
-    K(Math.floor(Date.now() / 1000));
-    Q({ ...q, intent: i });
+    setClock(Math.floor(Date.now() / 1000));
+    setQuote({ ...q, intent: i });
     open("Review payment");
   }
   async function pay() {
@@ -222,22 +307,33 @@ export default function Home() {
       hex(verify(xdr, plan, intent).hash()) === hash,
       "Transaction changed.",
     );
-    B("Approve in wallet");
-    const signed = await sign(connected, xdr);
+    setBusy("Approve in wallet");
+    const signed = await waitForWallet(
+      sign(connected, xdr),
+      Math.max(1000, plan.expires * 1000 - Date.now()),
+    );
     check(
       hex(verify(signed, plan, intent, true).hash()) === hash,
       "Signature mismatch.",
     );
     const list = [hash, ...stored().filter((h) => h !== hash)].slice(0, 25);
     localStorage.setItem(historyKey, JSON.stringify(list));
-    J(list);
-    S({ hash, status: "pending" });
+    setHistory(list);
+    retry.current = {
+      hash,
+      id,
+      xdr: signed,
+      until: plan.expires * 1000 - 5000,
+      next: Date.now() + 15000,
+      left: 2,
+    };
+    setStatus({ hash, status: "pending" });
     open("Payment status");
-    B("Confirming");
+    setBusy("Confirming");
     try {
-      S(await api("submit", { id, xdr: signed }));
+      setStatus(await api("submit", { id, xdr: signed }));
     } catch {
-      S({ hash, status: "unknown" });
+      setStatus({ hash, status: "unknown" });
     }
     await refresh(source).catch(() => {});
   }
@@ -259,7 +355,7 @@ export default function Home() {
       <select
         aria-label="Receive asset"
         value={coin}
-        onChange={(e) => C(e.target.value as Coin)}
+        onChange={(e) => setCoin(e.target.value as Coin)}
       >
         {coins.map((c) => (
           <option key={c}>{c}</option>
@@ -287,8 +383,8 @@ export default function Home() {
   function copy(v: string) {
     run("Copying", async () => {
       await navigator.clipboard.writeText(v);
-      V(true);
-      setTimeout(() => V(false), 1500);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
     });
   }
   const amountInput = (
@@ -299,7 +395,7 @@ export default function Home() {
       value={amount}
       style={{ fontSize: amount.length > 8 ? "23px" : undefined }}
       onFocus={(e) => e.target.select()}
-      onChange={(e) => A(e.target.value)}
+      onChange={(e) => setAmount(e.target.value)}
       placeholder="0.00"
     />
   );
@@ -314,8 +410,8 @@ export default function Home() {
               key={label}
               className={tab === label ? "on" : ""}
               onClick={() => {
-                T(label);
-                E("");
+                setTab(label);
+                setError("");
               }}
             >
               <Icon size={17} />
@@ -395,24 +491,47 @@ export default function Home() {
                       disabled={!!busy}
                       onClick={() =>
                         run("Checking capacity", async () =>
-                          R((await api("capacity", intent())).indicative),
+                          setCapacity(await api("capacity", intent())),
                         )
                       }
                     >
                       {capacity
-                        ? "Indicative only · " + trim(capacity) + " " + coin
+                        ? "Est. payable · " +
+                          trim(capacity.indicative) +
+                          " " +
+                          coin
                         : "Estimate capacity"}
                     </button>
                   </div>
                 )}
               </div>
+              {capacity && (
+                <p className="hint">
+                  Available portfolio ≈ ${trim(capacity.portfolioUSD)} USD
+                  before exclusions. Payable capacity depends on liquidity.
+                </p>
+              )}
+              {error.startsWith("Recipient") &&
+                coin !== "XLM" &&
+                !error.includes("memo") && (
+                  <button
+                    className="option"
+                    onClick={() => {
+                      setCoin("XLM");
+                      setAmount("");
+                      setError("");
+                    }}
+                  >
+                    Switch to XLM and enter a new amount
+                  </button>
+                )}
               <div className="line">
                 <label htmlFor="recipient">Recipient address</label>
                 <button
                   onClick={() => {
-                    O(!memoOpen);
-                    H("");
-                    Y("text");
+                    setMemoOpen(!memoOpen);
+                    setMemo("");
+                    setMemoType("text");
                   }}
                 >
                   {memoOpen ? <X size={15} /> : <Plus size={15} />}
@@ -426,13 +545,15 @@ export default function Home() {
                   spellCheck={false}
                   value={destination}
                   placeholder="Stellar address (G… or M…)"
-                  onChange={(e) => D(e.target.value.trim())}
+                  onChange={(e) => setDestination(e.target.value.trim())}
                 />
                 <button
                   aria-label="Paste address"
                   onClick={() =>
                     run("Pasting", async () =>
-                      D((await navigator.clipboard.readText()).trim()),
+                      setDestination(
+                        (await navigator.clipboard.readText()).trim(),
+                      ),
                     )
                   }
                 >
@@ -445,11 +566,11 @@ export default function Home() {
                     placeholder="Enter memo"
                     aria-label="Memo"
                     value={memo}
-                    onChange={(e) => H(e.target.value)}
+                    onChange={(e) => setMemo(e.target.value)}
                   />
                   <select
                     value={memoType}
-                    onChange={(e) => Y(e.target.value)}
+                    onChange={(e) => setMemoType(e.target.value)}
                     aria-label="Memo type"
                   >
                     <option value="text">Text</option>
@@ -574,6 +695,47 @@ export default function Home() {
           </button>
         </div>
         <div className="stack">
+          {modal === "Enable " + coin && (
+            <>
+              <p>
+                To send one payment, your wallet needs permission to hold {coin}{" "}
+                during conversion. This is called a trustline.
+              </p>
+              <p>
+                In {connected?.name}, choose Add asset, find {coin} and match
+                this issuer before approving.
+              </p>
+              <code>{issuers[coin]}</code>
+              <button
+                className="option"
+                onClick={() => copy(issuers[coin] || "")}
+              >
+                {copied ? "Copied" : "Copy issuer"}
+                <Copy size={17} />
+              </button>
+              <p>
+                Your account reserves {trim(baseReserve)} XLM until you remove
+                the trustline. A separate network fee applies. Setup sends no
+                payment. Avoid editing the same line in another tab.
+              </p>
+              <button
+                className="primary"
+                disabled={!!busy}
+                onClick={() =>
+                  run("Checking trustline", async () => {
+                    const current = await refresh(source);
+                    check(
+                      current.some((b) => b.coin === coin && b.enabled),
+                      "Trustline is missing or unauthorized. Check the issuer and refresh.",
+                    );
+                    await requestPlan(intent());
+                  })
+                }
+              >
+                Refresh and requote
+              </button>
+            </>
+          )}
           {modal === "Connect wallet" && (
             <>
               <p>
@@ -587,9 +749,9 @@ export default function Home() {
                   disabled={!!busy}
                   onClick={() =>
                     run("Connecting", async () => {
-                      const c = await connect(name);
+                      const c = await waitForWallet(connect(name));
                       await refresh(c.address);
-                      W(c);
+                      setConnected(c);
                       open("");
                     })
                   }
@@ -622,9 +784,9 @@ export default function Home() {
               <button
                 className="option"
                 onClick={() => {
-                  W(undefined);
-                  F([]);
-                  Q(undefined);
+                  setConnected(undefined);
+                  setBalances([]);
+                  setQuote(undefined);
                   open("");
                 }}
               >
@@ -644,7 +806,7 @@ export default function Home() {
                     type="checkbox"
                     checked={!exclude.includes(c)}
                     onChange={(e) =>
-                      U(
+                      setExclude(
                         e.target.checked
                           ? exclude.filter((x) => x !== c)
                           : [...exclude, c],
@@ -662,14 +824,14 @@ export default function Home() {
                       const next = { ...protect };
                       if (e.target.value) next[c] = e.target.value;
                       else delete next[c];
-                      P(next);
+                      setProtect(next);
                     }}
                   />
                 </label>
               ))}
               <label className="option">
                 Max slippage
-                <select value={bps} onChange={(e) => L(+e.target.value)}>
+                <select value={bps} onChange={(e) => setBps(+e.target.value)}>
                   {[0, 10, 25, 50, 75].map((n) => (
                     <option key={n} value={n}>
                       {n / 100}%
@@ -679,7 +841,7 @@ export default function Home() {
               </label>
               <label className="option">
                 Delivery
-                <select value={mode} onChange={(e) => G(e.target.value)}>
+                <select value={mode} onChange={(e) => setMode(e.target.value)}>
                   <option value="single">One payment</option>
                   <option value="direct">Multiple transfers</option>
                 </select>
@@ -723,8 +885,10 @@ export default function Home() {
                 {quote.intent.receiveAsset}
               </b>
               <p>
-                {mode === "single" ? "One payment" : "Multiple transfers"} · Fee
-                limit {trim(fmt(BigInt(quote.plan.fee)))} XLM ·{" "}
+                {quote.intent.mode === "single"
+                  ? "One payment"
+                  : "Multiple transfers"}{" "}
+                · Fee limit {trim(fmt(BigInt(quote.plan.fee)))} XLM ·{" "}
                 {Math.max(0, remaining)}s left
               </p>
               <button
@@ -745,8 +909,8 @@ export default function Home() {
               <h2>{status.status}</h2>
               {pending && (
                 <p>
-                  Checking Stellar. Do not resend while this payment is
-                  unresolved.
+                  Checking Stellar. Fuse can retry the same signed transaction
+                  until expiry. Do not resend while this payment is unresolved.
                 </p>
               )}
               {status.receipt && (
@@ -755,6 +919,13 @@ export default function Home() {
                     Ledger {status.receipt.ledger} · Fee{" "}
                     {trim(fmt(BigInt(status.receipt.fee)))} XLM
                   </p>
+                  {status.receipt.debits?.map((d) => (
+                    <p key={d.coin}>
+                      Spent {trim(d.amount)} {d.coin} · Estimated{" "}
+                      {trim(d.estimate)} · Max {trim(d.cap)}
+                    </p>
+                  ))}
+                  <b>Ledger operations</b>
                   {status.receipt.operations.map((o) => (
                     <p key={o.id}>
                       {trim(o.debit)} {o.asset} → {trim(o.credit)} {o.output} ·{" "}

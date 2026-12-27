@@ -86,7 +86,8 @@ export const input = z
       .string()
       .refine(
         (v) =>
-          new TextEncoder().encode(v).length <= 28 && !/[\x00-\x1f]/.test(v),
+          new TextEncoder().encode(v).length <= 28 &&
+          !/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/.test(v),
         "Memo must fit 28 bytes.",
       )
       .default(""),
@@ -98,6 +99,8 @@ export const input = z
   })
   .refine(
     (i) =>
+      (!i.destination.startsWith("M") ||
+        StrKey.isValidMed25519PublicKey(i.destination)) &&
       i.source !== base(i.destination) &&
       !Object.values(issuers).some(
         (a) => a === i.source || a === base(i.destination),
@@ -179,7 +182,7 @@ export function validate(
         path.length <= 4 &&
           new Set(path).size === path.length &&
           path.every((c) => coins.includes(c)) &&
-          l.bps === tolerance(path, i.maxSlippageBps),
+          l.bps <= tolerance(path, i.maxSlippageBps),
         "Invalid conversion.",
       );
       for (let j = 1; j < path.length; j++) {
@@ -259,6 +262,7 @@ export function verify(
   const t = TransactionBuilder.fromXDR(raw, passphrase);
   check(
     t instanceof Transaction &&
+      t.toXDR() === raw &&
       t.source === i.source &&
       t.sequence === String(BigInt(p.sequence) + 1n) &&
       String(t.fee) === p.fee &&
@@ -307,10 +311,12 @@ export function verify(
   check(
     t.signatures.length === Number(signed) &&
       (!signed ||
-        Keypair.fromPublicKey(i.source).verify(
-          t.hash(),
-          t.signatures[0].signature,
-        )),
+        (hex(t.signatures[0].hint.value) ===
+          hex(Keypair.fromPublicKey(i.source).signatureHint()) &&
+          Keypair.fromPublicKey(i.source).verify(
+            t.hash(),
+            t.signatures[0].signature,
+          ))),
     "Wrong signing key or network.",
   );
   check(
@@ -386,17 +392,63 @@ export function verifySetup(
   const tx = TransactionBuilder.fromXDR(raw, network);
   check(
     tx instanceof Transaction &&
+      tx.toXDR() === raw &&
+      signers.includes(p.owner) &&
+      signers.includes(p.payer) &&
       hex(tx.hash()) === hex(setup(p, network).hash()) &&
       tx.signatures.length === signers.length &&
       new Set(signers).size === signers.length &&
       signers.every(
         (s) =>
           [p.owner, p.payer].includes(s) &&
-          tx.signatures.some((sig) =>
-            Keypair.fromPublicKey(s).verify(tx.hash(), sig.signature),
+          tx.signatures.some(
+            (sig) =>
+              hex(sig.hint.value) ===
+                hex(Keypair.fromPublicKey(s).signatureHint()) &&
+              Keypair.fromPublicKey(s).verify(tx.hash(), sig.signature),
           ),
       ),
     "Unexpected setup or signature.",
   );
   return tx;
+}
+
+// Single settlement has a final payment funded partly by prior conversions.
+// Counting the full final payment again would overstate the wallet debit.
+export function actualDebits(
+  plan: Plan,
+  ops: { asset: string; debit: string; credit: string; output: string }[],
+) {
+  const d = plan.intent.receiveAsset;
+  let index = 0;
+  const debits = plan.legs.map((l) => {
+    let amount = l.output;
+    if (l.coin !== d || plan.intent.mode === "direct") {
+      const op = ops[index++];
+      check(
+        op &&
+          op.asset === l.coin &&
+          op.output === d &&
+          units(op.credit) === units(l.output) &&
+          units(op.debit) > 0n &&
+          units(op.debit) <= units(l.cap),
+        "Unexpected ledger debit.",
+      );
+      amount = op.debit;
+    }
+    return { coin: l.coin, amount, estimate: l.estimate, cap: l.cap };
+  });
+  if (plan.intent.mode === "single") {
+    const final = ops[index++];
+    check(
+      final &&
+        final.asset === d &&
+        final.output === d &&
+        units(final.credit) === units(plan.intent.receiveAmount) &&
+        units(final.debit) === units(final.credit),
+      "Final transfer mismatch.",
+    );
+  }
+  check(ops.length === index, "Operation count mismatch.");
+  return debits;
 }
