@@ -75,4 +75,5 @@ OpenAPI v1 covers assets, balances, capacity, quotes, unsigned builds, optional 
 - [x] Bound concurrent discovery, validation and relay work separately. Share identical discovery reads in flight and cache public liquidity by ledger for 1.5 seconds. Recheck live state on build and relay.
 - [x] Combine per-wallet and per-client discovery limits, return retry delays and respect upstream throttling. Keep independent transaction absence checks.
 - [x] Exercise cold and varied quotes, a shared IP, simulated payments and optional Redis in isolated tests. See README for activation.
+- [x] Bound whole quote admission before taking snapshots and release relay slots before receipt enrichment. Exercise distinct four-asset payments through confirmation with 50 and 100 simulated concurrent users.
 - [ ] Establish sustained throughput against a provider with a confirmed quota before advertising a production capacity figure.

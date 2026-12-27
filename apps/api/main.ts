@@ -1,7 +1,7 @@
 import Fastify from "fastify";
 import cors from "@fastify/cors";
 import {
-  quoting,
+  discover,
   relay,
   redis,
   limit,
@@ -217,7 +217,7 @@ const costly = {
   },
 };
 app.post("/v1/capacity", costly, async (req) =>
-  quoting.run(true, async () => {
+  discover(async () => {
     const i = input.parse(req.body),
       s = await snapshot(i);
     const r = await market(i);
@@ -240,7 +240,7 @@ app.post("/v1/capacity", costly, async (req) =>
   }),
 );
 app.post("/v1/quotes", costly, async (req) => {
-  const p = (await quoting.run(true, () => quote(req.body, false))) as Plan;
+  const p = (await discover(() => quote(req.body, false))) as Plan;
   const hash = hex(build(p).hash());
   const outstanding =
     await sql`select id from payments where source=${p.intent.source} and status in ('pending','unknown')`;
@@ -430,13 +430,13 @@ app.post("/v1/submit", async (req) => {
     )
       return state;
   }
-  return relay.run(async () => {
+  const submitted = await relay.run(async () => {
     available(horizon);
     await fresh(row.plan);
     available(horizon);
     const [pending] =
       await sql`update payments set status='pending',next_check=${now() + pendingGraceSeconds},deferrals=0,envelope_digest=${fingerprint},attempts=attempts+1,attempted_at=${now()} where id=${row.id} and status=${row.status} and attempts=${row.attempts} and expires>${now() + 3} returning *`;
-    if (!pending) return view(await find(row.id));
+    if (!pending) return null;
     try {
       const response = await fetch(horizon + "/transactions", {
         method: "POST",
@@ -450,13 +450,17 @@ app.post("/v1/submit", async (req) => {
     } catch {
       console.warn("Relay response unavailable");
     }
-    try {
-      return await reconcile(pending);
-    } catch {
-      console.warn("Relay receipt deferred");
-      return view(await find(row.id));
-    }
+    return pending;
   });
+  // Receipt reads use the separate validation budget. Release admission
+  // even if the provider is slow to return transaction operations.
+  if (!submitted) return view(await find(row.id));
+  try {
+    return await reconcile(submitted);
+  } catch {
+    console.warn("Relay receipt deferred");
+    return view(await find(row.id));
+  }
 });
 app.get("/v1/status/:hash", async (req, res) => {
   const { hash } = z

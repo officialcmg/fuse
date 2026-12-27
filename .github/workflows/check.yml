@@ -28,6 +28,7 @@ jobs:
       - run: pnpm check && pnpm test && pnpm verify
       - run: pnpm exec tsx tests/api.ts
       - run: TEST_REDIS=1 node --import tsx tests/load.mjs
+      - run: node --import tsx tests/load.mjs --relay
       - run: pnpm build
       - name: Exercise browser payment recovery with simulated wallets
         run: |

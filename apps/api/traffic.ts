@@ -54,9 +54,17 @@ export class Lane {
   }
 }
 export const quoting = new AsyncLocalStorage<boolean>();
+// Queue whole quotes before reading the ledger. Otherwise five parallel
+// lookups per request can swamp the read queue and age the snapshot.
+const plans = new Lane(50, 100, 12000);
+export function discover<T>(work: () => Promise<T>) {
+  return plans.run(() => quoting.run(true, work));
+}
 const discovery = new Lane(24, 512),
   validation = new Lane(20, 400);
-export const relay = new Lane(16, 100, 5000);
+// Admission precedes fresh validation. Leave room for the 12s Horizon
+// timeout within the app's 24s request window. Never queue a pending row.
+export const relay = new Lane(32, 100, 9000);
 const paused = new Map<string, number>();
 export function available(origin: string) {
   const delay = (paused.get(origin) ?? 0) - Date.now();

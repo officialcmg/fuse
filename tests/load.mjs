@@ -3,6 +3,9 @@ import { issuers, coins } from "@fuse/core";
 import { setTimeout as sleep } from "node:timers/promises";
 import assert from "node:assert/strict";
 const request = globalThis.fetch;
+const stress = process.argv.includes("--relay");
+let posting = 0,
+  peakPosts = 0;
 let active = 0,
   peak = 0,
   calls = 0,
@@ -24,7 +27,10 @@ globalThis.fetch = async (address, opts) => {
   calls++;
   if (u.hostname === "horizon.stellar.org") network++;
   peak = Math.max(peak, ++active);
-  await sleep(opts?.method === "POST" ? 600 : 50);
+  const postingNow = opts?.method === "POST";
+  if (postingNow) peakPosts = Math.max(peakPosts, ++posting);
+  await sleep(postingNow ? (stress ? 4000 : 600) : stress ? 150 : 50);
+  if (postingNow) posting--;
   active--;
   const json = Response.json.bind(Response),
     records = (...rows) => json({ _embedded: { records: rows } });
@@ -104,18 +110,24 @@ globalThis.fetch = async (address, opts) => {
       tx = included.get(hash);
     if (!tx) return new Response(null, { status: 404 });
     if (p.endsWith("/operations"))
-      return records({
-        id: "1",
-        type: "payment",
-        amount: tx.operations[0].amount,
-        to: tx.operations[0].destination,
-      });
+      return records(
+        ...tx.operations.map((op, i) => ({
+          id: String(i + 1),
+          type:
+            op.type === "payment" ? "payment" : "path_payment_strict_receive",
+          amount: op.destAmount ?? op.amount,
+          asset_code: op.destAsset?.code ?? op.asset?.code,
+          source_asset_code: op.sendAsset?.code,
+          source_amount: op.destAmount,
+          to: op.destination,
+        })),
+      );
     return json({
       hash,
       successful: true,
       ledger: 45,
       created_at: new Date().toISOString(),
-      operation_count: 1,
+      operation_count: tx.operations.length,
       fee_charged: "100",
     });
   }
@@ -136,7 +148,7 @@ async function run(n, kind) {
   const keys = Array.from({ length: n }, () => Keypair.random());
   const counts = {},
     times = [];
-  peak = calls = network = relays = 0;
+  peakPosts = peak = calls = network = relays = 0;
   const batch = performance.now();
   await Promise.all(
     keys.map(async (key, j) => {
@@ -144,6 +156,7 @@ async function run(n, kind) {
       const post = async (path, body) => {
         const r = await request("http://127.0.0.1:18585/v1/" + path, {
           method: "POST",
+          signal: AbortSignal.timeout(24000),
           headers: {
             "content-type": "application/json",
             "x-forwarded-for": ip,
@@ -160,19 +173,20 @@ async function run(n, kind) {
         const multi = kind === "multi" || kind === "varied";
         const q = await post("quotes", {
           source: key.publicKey(),
-          destination,
+          destination: stress ? Keypair.random().publicKey() : destination,
           receiveAmount:
             kind === "varied" ? String(14 + j / 1000) : multi ? "14" : "2",
           receiveAsset: multi ? "USDC" : "XLM",
         });
         assert.equal(q.plan.legs.length, multi ? 4 : 1);
-        if (kind === "full") {
+        if (kind === "full" || stress) {
           const { xdr } = await post("build", { id: q.id });
           const t = TransactionBuilder.fromXDR(xdr, Networks.PUBLIC);
           t.sign(key);
           const result = await post("submit", { id: q.id, xdr: t.toXDR() });
           assert.equal(result.hash, q.hash);
           assert.equal(result.status, "confirmed");
+          assert.equal(result.receipt.debits.length, q.plan.legs.length);
         }
         times.push(performance.now() - start);
       } catch (e) {
@@ -191,11 +205,13 @@ async function run(n, kind) {
     network,
     peak,
     relays,
+    peakPosts,
   });
   assert.equal(counts.ok, n);
-  assert.ok(peak <= 62);
+  assert.ok(peak <= 76);
+  assert.ok(peakPosts <= 32);
   if (kind === "multi") assert.ok(network <= n * 2 + 100);
-  if (kind === "full") assert.equal(relays, n);
+  if (kind === "full" || stress) assert.equal(relays, n);
 }
 try {
   const { redis } = await import("../apps/api/traffic.ts");
@@ -206,45 +222,49 @@ try {
       );
     assert.equal(await redis.ping(), "PONG");
   }
-  await run(20, "shared");
-  for (const n of [10, 50, 100]) await run(n, "multi");
-  if (redis) {
-    assert.ok((await redis.keys("fuse:rate:*")).length);
-    assert.ok((await redis.keys("fuse:market:*")).length);
-  }
-  await run(50, "varied");
-  await run(100, "full");
-  const body = JSON.stringify({
-    source: Keypair.random().publicKey(),
-    destination,
-    receiveAmount: "2",
-    receiveAsset: "XLM",
-  });
-  const quote = (extra = {}, endpoint = "quotes") =>
-    request("http://127.0.0.1:18585/v1/" + endpoint, {
-      method: "POST",
-      headers: { "content-type": "application/json", ...extra },
-      body,
+  if (stress) {
+    for (const n of [50, 100]) await run(n, "varied");
+  } else {
+    await run(20, "shared");
+    for (const n of [10, 50, 100]) await run(n, "multi");
+    if (redis) {
+      assert.ok((await redis.keys("fuse:rate:*")).length);
+      assert.ok((await redis.keys("fuse:market:*")).length);
+    }
+    await run(50, "varied");
+    await run(100, "full");
+    const body = JSON.stringify({
+      source: Keypair.random().publicKey(),
+      destination,
+      receiveAmount: "2",
+      receiveAsset: "XLM",
     });
-  const burst = await Promise.all(Array.from({ length: 12 }, () => quote()));
-  assert.ok(burst.every((r) => r.ok));
-  const blocked = await quote({}, "capacity");
-  assert.equal(blocked.status, 429);
-  assert.ok(Number(blocked.headers.get("retry-after")) > 0);
-  assert.equal((await quote({ "x-api-key": "fake" })).status, 401);
-  const { createRequire } = await import("node:module");
-  const sql = createRequire(
-    new URL("../apps/api/package.json", import.meta.url),
-  )("postgres")(process.env.DATABASE_URL);
-  const { createHash, randomUUID } = await import("node:crypto");
-  const key = randomUUID(),
-    digest = createHash("sha256").update(key).digest("hex");
-  try {
-    await sql`insert into developers(key_digest) values(${digest})`;
-    assert.equal((await quote({ "x-api-key": key })).status, 200);
-  } finally {
-    await sql`delete from developers where key_digest=${digest}`;
-    await sql.end();
+    const quote = (extra = {}, endpoint = "quotes") =>
+      request("http://127.0.0.1:18585/v1/" + endpoint, {
+        method: "POST",
+        headers: { "content-type": "application/json", ...extra },
+        body,
+      });
+    const burst = await Promise.all(Array.from({ length: 12 }, () => quote()));
+    assert.ok(burst.every((r) => r.ok));
+    const blocked = await quote({}, "capacity");
+    assert.equal(blocked.status, 429);
+    assert.ok(Number(blocked.headers.get("retry-after")) > 0);
+    assert.equal((await quote({ "x-api-key": "fake" })).status, 401);
+    const { createRequire } = await import("node:module");
+    const sql = createRequire(
+      new URL("../apps/api/package.json", import.meta.url),
+    )("postgres")(process.env.DATABASE_URL);
+    const { createHash, randomUUID } = await import("node:crypto");
+    const key = randomUUID(),
+      digest = createHash("sha256").update(key).digest("hex");
+    try {
+      await sql`insert into developers(key_digest) values(${digest})`;
+      assert.equal((await quote({ "x-api-key": key })).status, 200);
+    } finally {
+      await sql`delete from developers where key_digest=${digest}`;
+      await sql.end();
+    }
   }
 } finally {
   await api.shutdown();
