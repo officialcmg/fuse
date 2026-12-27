@@ -38,9 +38,10 @@ OpenAPI v1 covers assets, balances, capacity, quotes, unsigned builds, optional 
 - [x] Use Z3 for exact settlement, caps, rounding, reserves and intermediate capacity. Model retry safety in TLA+. Connect models to actual planner and XDR tests with property testing and counterexample fixtures.
 - [x] Build API, independent verifier and app. Exercise sender setup, sponsored recipient consent, signature rejection, forbidden operations, sequence races and duplicate requests.
 - [x] Test simulated Varial, xBull and LOBSTR extension approvals through the production browser bundle. Exercise rejection, wrong network, guided wallet-native setup and actual versus estimated debits.
-- [ ] Verify interactive approvals in installed wallet extensions and compare authorized mainnet transfers with ledger receipts. No funded payment has been authorized.
+- [ ] Verify interactive approvals in installed wallet extensions and compare authorized mainnet transfers with ledger receipts. Keep funding addresses, payment test data and results outside the repository.
 - [x] Deploy through private GitHub main to Vercel and Railway. Configure DNS, TLS, private database connection, migrations, IP limits, redacted request timings, job lock, optional developer key accounting, health check and secondary path lookup. Test restore and prior-image startup on disposable infrastructure.
-- [ ] Validate provider-managed production backup schedules, isolated production backup recovery, alert delivery and production rollback. The service runs with one API instance and one database. Secondary Horizon lookup only covers path fallback and corroborating expiry.
+- [x] Validate provider-managed production backup schedules, isolated production backup recovery and production API rollback.
+- [x] Verify delivery of a synthetic availability warning in the private GitHub Actions project. The workflow checks the site and API every two hours. Personal email or mobile delivery depends on the owner’s notification settings. The service runs with one API instance and one database. Secondary Horizon lookup only covers path fallback and corroborating expiry.
 - [x] Review signing boundaries, setup permissions, retry safety, dependency audit and deployment context. Document fresh-clone steps in README. No previous independent audit ledger was available for this review.
 - [ ] Obtain external review before broad release. Keep source private until owner authorizes publication. Full Orbit requires public source before submission.
 
