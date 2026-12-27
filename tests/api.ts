@@ -135,11 +135,12 @@ try {
   // Recreate the service with no in-memory state after losing the relay response.
   await api.shutdown();
   api = await import("../apps/api/main.ts" + "?restarted=1");
-  assert.equal((await call("status/" + hash)).status, "unknown");
+  assert.equal((await call("status/" + hash)).status, "pending");
   await call("quotes", { ...intent, receiveAmount: "3" }, 422);
   await call("submit", { ...signed, retry: true });
   assert.equal(posts, 1);
-  offset = 12000;
+  offset = 16000;
+  assert.equal((await call("status/" + hash)).status, "unknown");
   await Promise.all([
     call("submit", { ...signed, retry: true }),
     call("submit", { ...signed, retry: true }),
@@ -167,7 +168,27 @@ try {
     "expired",
   );
   assert.equal(posts, 3);
-  await call("quotes", intent);
+  // A poll during a slow POST must not downgrade its eventual receipt.
+  sequence = "45";
+  const third = await call("quotes", intent);
+  const slow = TransactionBuilder.fromXDR(
+    (await call("build", { id: third.id })).xdr,
+    Networks.PUBLIC,
+  );
+  slow.sign(key);
+  const provider = globalThis.fetch;
+  globalThis.fetch = async (url, opts) => {
+    if (opts?.method !== "POST") return provider(url, opts);
+    const early = await call("status/" + third.hash);
+    assert.equal(early.status, "pending");
+    offset += 16000;
+    assert.equal((await call("status/" + third.hash)).status, "unknown");
+    included = true;
+    return Response.json({ hash: third.hash });
+  };
+  const result = await call("submit", { id: third.id, xdr: slow.toXDR() });
+  assert.equal(result.status, "confirmed");
+  assert.equal(result.receipt.ledger, 8);
   console.log(
     "HTTP, signature, sequence race, duplicate, timeout and receipt passed",
   );

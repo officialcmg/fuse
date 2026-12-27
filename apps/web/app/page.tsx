@@ -154,7 +154,7 @@ export default function Home() {
     if (last)
       api("status/" + last)
         .then((s) => {
-          if (!terminal(s.status)) setStatus(s);
+          if (!terminal(s.status)) setStatus((current) => current ?? s);
         })
         .catch(() => {});
     const q = new URLSearchParams(location.search);
@@ -204,7 +204,7 @@ export default function Home() {
         }
         if (saved && Date.now() >= saved.until) retry.current = null;
         if (terminal(s.status)) {
-          setStatus(s);
+          setStatus((current) => (current?.hash === s.hash ? s : current));
           clearInterval(timer);
           if (source) refresh(source).catch(() => {});
         }
@@ -330,10 +330,15 @@ export default function Home() {
     setStatus({ hash, status: "pending" });
     open("Payment status");
     setBusy("Confirming");
+    // Polling can finish before the original POST returns.
+    const accept = (result: Status) =>
+      setStatus((current) =>
+        current?.hash === hash && !terminal(current.status) ? result : current,
+      );
     try {
-      setStatus(await api("submit", { id, xdr: signed }));
+      accept(await api("submit", { id, xdr: signed }));
     } catch {
-      setStatus({ hash, status: "unknown" });
+      accept({ hash, status: "unknown" });
     }
     await refresh(source).catch(() => {});
   }
@@ -906,11 +911,11 @@ export default function Home() {
           )}
           {modal === "Payment status" && status && (
             <>
-              <h2>{status.status}</h2>
+              <h2>{pending ? "Confirming payment" : status.status}</h2>
               {pending && (
                 <p>
-                  Checking Stellar. Fuse can retry the same signed transaction
-                  until expiry. Do not resend while this payment is unresolved.
+                  Waiting for Stellar to confirm your payment. Keep this window
+                  open. Do not send another payment while we check.
                 </p>
               )}
               {status.receipt && (

@@ -283,6 +283,9 @@ const view = (row: any) => ({
   expires: Number(row.expires),
   receipt: row.receipt,
 });
+// The worker and status poller can run before the relay POST returns.
+const relayTimeoutMs = 12000;
+const pendingGraceSeconds = relayTimeoutMs / 1000 + 3;
 async function reconcile(row: any) {
   if (["failed", "confirmed", "expired"].includes(row.status)) return view(row);
   const path = "/transactions/" + row.hash;
@@ -323,9 +326,21 @@ async function reconcile(row: any) {
     (await absentAfter(row.hash, Number(row.expires)))
   )
     status = "expired";
-  else if (status === "pending") status = "unknown";
+  else {
+    // An early 404 is normal. Never let a stale miss overwrite a retry.
+    if (
+      status !== "pending" ||
+      now() < Number(row.attempted_at) + pendingGraceSeconds
+    )
+      return view(await find(row.id));
+    const [uncertain] = await sql`update payments set status='unknown'
+      where id=${row.id} and status='pending' and attempts=${row.attempts} returning *`;
+    if (uncertain) console.warn("Relay unresolved after confirmation window");
+    return view(uncertain ?? (await find(row.id)));
+  }
+  // A verified receipt for this immutable hash supersedes any in-flight status.
   const [updated] =
-    await sql`update payments set status=${status},receipt=${receipt ? sql.json(receipt) : null} where id=${row.id} and status=${row.status} returning *`;
+    await sql`update payments set status=${status},receipt=${receipt ? sql.json(receipt) : null} where id=${row.id} and status not in ('confirmed','failed','expired') returning *`;
   return view(updated ?? (await find(row.id)));
 }
 app.post("/v1/submit", async (req) => {
@@ -362,15 +377,22 @@ app.post("/v1/submit", async (req) => {
     await sql`update payments set status='pending',envelope_digest=${fingerprint},attempts=attempts+1,attempted_at=${now()} where id=${row.id} and status=${row.status} and attempts=${row.attempts} and expires>${now() + 3} returning *`;
   if (!pending) return view(await find(row.id));
   try {
-    await fetch(horizon + "/transactions", {
+    const response = await fetch(horizon + "/transactions", {
       method: "POST",
       redirect: "error",
       body: new URLSearchParams({ tx: b.xdr }),
-      signal: AbortSignal.timeout(12000),
+      signal: AbortSignal.timeout(relayTimeoutMs),
     });
+    if (!response.ok) console.warn("Relay HTTP status", response.status);
+    await response.body?.cancel();
+  } catch {
+    console.warn("Relay response unavailable");
+  }
+  try {
     return await reconcile(pending);
   } catch {
-    return view(pending);
+    console.warn("Relay receipt deferred");
+    return view(await find(row.id));
   }
 });
 app.get("/v1/status/:hash", async (req) => {
