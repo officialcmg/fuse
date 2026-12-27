@@ -40,8 +40,11 @@ Use the published builds below. For each wallet set its directory variable to th
 | [Rabet 1.8.0](https://github.com/rabetofficial/rabet-extension/releases/tag/V1.8.0) | `RABET_DIR` | `node --import tsx tests/rabet.mjs` | Four-asset signatures for both modes and refusal |
 | [xBull 1.40.0](https://chromewebstore.google.com/detail/xbull-wallet/omajpeaffjgmlpmhbfdjepdejoemifpe) | `XBULL_DIR` | `node --import tsx tests/xbull.mjs` | Four-asset signatures for both modes and refusal |
 | [Varial 5.55.0](https://chromewebstore.google.com/detail/varial-wallet/bcacfldlkkdogcmkkibnjlakofdplcbk) | `VARIAL_DIR` | `node tests/varial.mjs` | Detection and cancelled access by default. Both signing modes and refusal with explicit opt-in |
+| [MetaMask 13.61.1.0](https://chromewebstore.google.com/detail/metamask/nkbihfbeogaeaoehlefnkodbefgpgknn) | `METAMASK_DIR` | `node --import tsx tests/metamask.mjs` with opt-in below | Stellar connection, four-asset signatures and refusal |
 | [HOT Wallet 1.0.142](https://chromewebstore.google.com/detail/hot-wallet/mpeengabcnhhjjgleiodimegnkpcenbk) | `HOT_DIR` | `node --import tsx tests/hot.mjs` with opt-in below | Four-asset signatures for both modes and refusal |
 | [LOBSTR 2.2.0](https://chromewebstore.google.com/detail/lobstr/ldiagbjmlmjiieclmdkagofdjcgodjle) | `LOBSTR_DIR` | `node tests/lobstr.mjs` | Stellar capability, phone pairing prompt and cancellation |
+
+For MetaMask, review its terms first. Only if you agree, run `METAMASK_ACCEPT_TERMS=13.61.1.0 node --import tsx tests/metamask.mjs`. The headless check can open the extension’s pending approval screen manually. Set `HEADFUL=1` to require automatic prompts in a visible browser.
 
 The HOT test creates a disposable wallet and accepts HOT's terms and privacy policy in that profile. Review both first. Only if you agree, run `HOT_ACCEPT_TERMS=1.0.142 node --import tsx tests/hot.mjs`.
 

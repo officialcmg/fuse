@@ -84,6 +84,9 @@ importers:
       '@lobstrco/signer-extension-api':
         specifier: latest
         version: 3.0.0
+      '@metamask/connect-stellar':
+        specifier: 0.3.0
+        version: 0.3.0
       '@stellar/stellar-sdk':
         specifier: 17.4.0
         version: 17.4.0
@@ -487,6 +490,14 @@ packages:
   '@lobstrco/signer-extension-api@3.0.0':
     resolution: {integrity: sha512-jtA3/pqouaKUZo9V4/SZ6l/9sJK9nzDCd4v2cR9VFDbXLQhJie/2kZd8uP0XL//V8g70DX4h/gWrKbBdZHaK8w==}
     engines: {node: '>=18.0.0'}
+
+  '@metamask/connect-stellar@0.3.0':
+    resolution: {integrity: sha512-c5FloCdbfzxneQeSFrdk02/wZy6VwK6jAAPaCeDhhBMwL+A9uyFg0x1WU93chbBz+ENIHWqSwYmSkdS9rGu4Fw==}
+    engines: {node: ^18.20 || ^20.17 || >=22}
+
+  '@metamask/multichain-api-client@0.12.0':
+    resolution: {integrity: sha512-5YxIcK93n9DMhjTY5nuPj4aN5Nvabnnu4njf8kzXB0DKDKvvowe4YaQNvnjw/ZrHiDwE1ScPCyLgsdmPYCQhCQ==}
+    engines: {node: ^18.20 || ^20.17 || >=22}
 
   '@next/env@16.5.3':
     resolution: {integrity: sha512-nbG6LWUHzmaOmclRdHMWDlSUXqnCcYGlnDjSWCWt5YeuKNsRec3GQaBuG6mdK1lDYPnGTm6eurl7qbI4rwadwA==}
@@ -1374,6 +1385,12 @@ snapshots:
   '@ioredis/commands@1.10.0': {}
 
   '@lobstrco/signer-extension-api@3.0.0': {}
+
+  '@metamask/connect-stellar@0.3.0':
+    dependencies:
+      '@metamask/multichain-api-client': 0.12.0
+
+  '@metamask/multichain-api-client@0.12.0': {}
 
   '@next/env@16.5.3': {}
 

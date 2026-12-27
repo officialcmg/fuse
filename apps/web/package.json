@@ -7,6 +7,7 @@
     "start": "next start"
   },
   "dependencies": {
+    "@metamask/connect-stellar": "0.3.0",
     "@fuse/core": "workspace:*",
     "@stellar/stellar-sdk": "17.4.0",
     "@stellar/varial-sdk": "latest",

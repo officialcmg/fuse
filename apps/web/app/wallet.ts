@@ -1,6 +1,13 @@
 import { Networks } from "@stellar/stellar-sdk";
 import { check, wallet } from "@fuse/core";
-export const names = ["Varial", "xBull", "LOBSTR", "Rabet", "HOT"] as const;
+export const names = [
+  "Varial",
+  "xBull",
+  "LOBSTR",
+  "Rabet",
+  "MetaMask",
+  "HOT",
+] as const;
 export type Name = (typeof names)[number];
 // Rabet 1.8.0 injects the same interface used by Wallets Kit's RabetModule.
 type Rabet = {
@@ -29,6 +36,12 @@ function hot() {
     throw new Error("Install or unlock HOT Wallet, then reload Fuse.");
   return provider;
 }
+let metaMask:
+  import("@metamask/connect-stellar").MetaMaskStellarAdapter | undefined;
+async function getMetaMask() {
+  const { MetaMaskStellarAdapter } = await import("@metamask/connect-stellar");
+  return (metaMask ??= new MetaMaskStellarAdapter());
+}
 export async function connect(name: Name) {
   let address = "";
   if (name === "Varial") {
@@ -39,6 +52,13 @@ export async function connect(name: Name) {
         (await v.getNetworkDetails()).networkPassphrase === Networks.PUBLIC,
       "Connect Varial on Stellar mainnet.",
     );
+  } else if (name === "MetaMask") {
+    const result = await (await getMetaMask()).requestAccess();
+    check(
+      !result.error && result.address,
+      "Connect a Stellar account in MetaMask.",
+    );
+    address = result.address;
   } else if (name === "HOT") {
     address = (await hot().request("stellar:getAddress", {}))?.address;
   } else if (name === "Rabet") {
@@ -77,6 +97,27 @@ export async function sign({ name, address }: Connected, xdr: string) {
       networkPassphrase: Networks.PUBLIC,
     });
     check(result.signedTxXdr, "Signature declined.");
+    return result.signedTxXdr;
+  }
+  if (name === "MetaMask") {
+    const provider = await getMetaMask();
+    const current = await provider.getAddress();
+    check(
+      !current.error && current.address === address,
+      "Reconnect your wallet.",
+    );
+    const result = await provider.signTransaction(xdr, {
+      address,
+      networkPassphrase: Networks.PUBLIC,
+    });
+    check(
+      !result.error && result.signedTxXdr,
+      "MetaMask did not sign the transaction.",
+    );
+    check(
+      !result.signerAddress || result.signerAddress === address,
+      "Reconnect your wallet.",
+    );
     return result.signedTxXdr;
   }
   if (name === "HOT") {

@@ -56,7 +56,14 @@ try {
   await page.getByText("Done").click();
   await page.getByRole("button", { name: "Connect wallet" }).last().click();
   await page.getByText("Varial").waitFor();
-  for (const name of ["Varial", "xBull", "LOBSTR", "Rabet", "HOT"]) {
+  for (const name of [
+    "Varial",
+    "xBull",
+    "LOBSTR",
+    "Rabet",
+    "MetaMask",
+    "HOT",
+  ]) {
     const label = name === "Varial" ? "Varial Formerly Freighter" : name;
     const icon = page
       .getByRole("button", { name: label, exact: true })

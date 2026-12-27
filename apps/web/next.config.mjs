@@ -1,5 +1,11 @@
+import { stellarAdapter } from "./stellar-adapter.mjs";
+
 export default {
   transpilePackages: ["@fuse/core"],
+  webpack(config) {
+    config.resolve.alias["@metamask/connect-stellar$"] = stellarAdapter;
+    return config;
+  },
   devIndicators: false,
   poweredByHeader: false,
   async redirects() {

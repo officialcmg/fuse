@@ -364,7 +364,11 @@ export default function Home() {
       hex(verify(xdr, plan, intent).hash()) === hash,
       "Transaction changed.",
     );
-    setBusy("Approve in wallet");
+    setBusy(
+      connected.name === "MetaMask"
+        ? "Check MetaMask for approval"
+        : "Approve in wallet",
+    );
     const signed = await waitForWallet(
       sign(connected, xdr),
       Math.max(1000, plan.expires * 1000 - Date.now()),
@@ -823,15 +827,20 @@ export default function Home() {
                   className="option wallet-choice"
                   disabled={!!busy}
                   onClick={() =>
-                    run("Connecting", async () => {
-                      const c = await waitForWallet(connect(name));
-                      await refresh(c.address, true);
-                      switchWallet(c);
-                      open("");
-                    })
+                    run(
+                      name === "MetaMask"
+                        ? "Check MetaMask for the connection request"
+                        : "Connecting",
+                      async () => {
+                        const c = await waitForWallet(connect(name));
+                        await refresh(c.address, true);
+                        switchWallet(c);
+                        open("");
+                      },
+                    )
                   }
                 >
-                  {/* Local icons from Wallets Kit 2.8.0 and Rabet 1.8.0. */}
+                  {/* Local icons from Wallets Kit and the published extensions. */}
                   <img
                     src={`/wallets/${name.toLowerCase()}.png`}
                     width={34}
