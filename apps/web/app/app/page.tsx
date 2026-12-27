@@ -823,7 +823,7 @@ export default function Home() {
               {names.map((name) => (
                 <button
                   key={name}
-                  className="option"
+                  className="option wallet-choice"
                   disabled={!!busy}
                   onClick={() =>
                     run("Connecting", async () => {
@@ -834,6 +834,13 @@ export default function Home() {
                     })
                   }
                 >
+                  {/* Local copies of Stellar Wallets Kit 2.8.0 productIcon assets. */}
+                  <img
+                    src={`/wallets/${name.toLowerCase()}.png`}
+                    width={34}
+                    height={34}
+                    alt=""
+                  />
                   {name}
                   <ArrowRight size={18} />
                 </button>

@@ -603,3 +603,20 @@ pre {
     display: none;
   }
 }
+
+.wallet-choice {
+  gap: 13px;
+  padding: 12px 15px;
+}
+.wallet-choice img {
+  border-radius: 9px;
+  object-fit: contain;
+}
+.wallet-choice svg {
+  margin-left: auto;
+  color: var(--muted);
+}
+.wallet-choice:hover {
+  background: #f7f7ff;
+  border-color: #c9c6f9;
+}

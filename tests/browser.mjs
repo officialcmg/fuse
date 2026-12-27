@@ -56,6 +56,14 @@ try {
   await page.getByText("Done").click();
   await page.getByRole("button", { name: "Connect wallet" }).last().click();
   await page.getByText("Varial").waitFor();
+  for (const name of ["Varial", "xBull", "LOBSTR"]) {
+    const icon = page.getByRole("button", { name, exact: true }).locator("img");
+    await icon.evaluate((img) => img.decode());
+    assert.equal(
+      await icon.getAttribute("src"),
+      "/wallets/" + name.toLowerCase() + ".png",
+    );
+  }
   await page.keyboard.press("Escape");
   await page.getByText("Receive", { exact: true }).click();
   await page.getByText("Activity", { exact: true }).click();
