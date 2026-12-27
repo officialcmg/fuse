@@ -1,0 +1,29 @@
+{
+  "name": "@fuse/web",
+  "private": true,
+  "scripts": {
+    "build": "next build --webpack",
+    "dev": "next dev --webpack",
+    "start": "next start"
+  },
+  "dependencies": {
+    "@fuse/core": "workspace:*",
+    "@stellar/stellar-sdk": "17.4.0",
+    "@stellar/varial-sdk": "latest",
+    "@lobstrco/signer-extension-api": "latest",
+    "@creit.tech/xbull-wallet-connect": "latest",
+    "@fontsource-variable/manrope": "latest",
+    "@fontsource-variable/dm-sans": "latest",
+    "lucide-react": "latest",
+    "next": "^16",
+    "react": "^19",
+    "react-dom": "^19",
+    "qrcode.react": "^4"
+  },
+  "devDependencies": {
+    "typescript": "^5.9",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "@types/node": "^24"
+  }
+}

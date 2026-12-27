@@ -1,0 +1,28 @@
+{
+  "name": "fuse",
+  "private": true,
+  "packageManager": "pnpm@10.18.1",
+  "type": "module",
+  "engines": {
+    "node": "22.x || 24.x"
+  },
+  "scripts": {
+    "test": "tsx --test tests/*.test.ts",
+    "check": "tsc --noEmit",
+    "verify": "tsx verification/prove.ts",
+    "build": "pnpm --filter @fuse/web build",
+    "start": "pnpm --filter @fuse/api start",
+    "dev": "pnpm -r --parallel dev"
+  },
+  "devDependencies": {
+    "@fuse/core": "workspace:*",
+    "@stellar/stellar-sdk": "17.4.0",
+    "@types/node": "^24",
+    "typescript": "^5.9",
+    "tsx": "^4",
+    "playwright": "^1",
+    "fast-check": "^4",
+    "z3-solver": "5.5.0",
+    "prettier": "^3"
+  }
+}

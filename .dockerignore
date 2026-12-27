@@ -1,0 +1,8 @@
+**
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!apps/api/*.ts
+!apps/api/package.json
+!packages/core/*.ts
+!packages/core/package.json

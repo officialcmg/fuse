@@ -1,0 +1,64 @@
+import { Networks } from "@stellar/stellar-sdk";
+import { check, wallet } from "@fuse/core";
+export const names = ["Varial", "xBull", "LOBSTR"] as const;
+export type Name = (typeof names)[number];
+export async function connect(name: Name) {
+  let address = "";
+  if (name === "Varial") {
+    const v = await import("@stellar/varial-sdk");
+    address = (await v.requestAccess()).address;
+    check(
+      address &&
+        (await v.getNetworkDetails()).networkPassphrase === Networks.PUBLIC,
+      "Connect Varial on Stellar mainnet.",
+    );
+  } else if (name === "LOBSTR") {
+    address = await (
+      await import("@lobstrco/signer-extension-api")
+    ).getPublicKey();
+  } else {
+    const x = new (
+      await import("@creit.tech/xbull-wallet-connect")
+    ).xBullWalletConnect();
+    try {
+      address = await x.connect();
+    } finally {
+      x.closeConnections();
+    }
+  }
+  check(
+    wallet.safeParse(address).success,
+    "Wallet unavailable. Unlock the extension and try again.",
+  );
+  return { address, name };
+}
+export type Connected = Awaited<ReturnType<typeof connect>>;
+export async function sign({ name, address }: Connected, xdr: string) {
+  if (name === "Varial") {
+    const v = await import("@stellar/varial-sdk");
+    check(
+      (await v.getAddress()).address === address &&
+        (await v.getNetworkDetails()).networkPassphrase === Networks.PUBLIC,
+      "Wallet or network changed.",
+    );
+    const result = await v.signTransaction(xdr, {
+      address,
+      networkPassphrase: Networks.PUBLIC,
+    });
+    check(result.signedTxXdr, "Signature declined.");
+    return result.signedTxXdr;
+  }
+  if (name === "LOBSTR") {
+    const l = await import("@lobstrco/signer-extension-api");
+    check((await l.getPublicKey()) === address, "Reconnect your wallet.");
+    return l.signTransaction(xdr);
+  }
+  const x = new (
+    await import("@creit.tech/xbull-wallet-connect")
+  ).xBullWalletConnect();
+  try {
+    return await x.sign({ xdr, publicKey: address, network: Networks.PUBLIC });
+  } finally {
+    x.closeConnections();
+  }
+}

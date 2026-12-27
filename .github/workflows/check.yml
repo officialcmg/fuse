@@ -1,0 +1,30 @@
+name: Verify Fuse
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: fuse-local
+        ports:
+          - 18574:5432
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check && pnpm test && pnpm verify
+      - run: pnpm exec tsx tests/api.ts
+      - run: pnpm build
+      - run: |
+          docker run --rm -d -p 127.0.0.1:18573:8000 stellar/quickstart --local
+          curl --retry 30 --retry-delay 4 --retry-all-errors -fsS http://127.0.0.1:18573/ledgers?limit=1 >/dev/null
+          pnpm exec tsx tests/ledger.ts

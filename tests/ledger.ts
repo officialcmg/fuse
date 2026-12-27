@@ -1,0 +1,142 @@
+// This process only runs against a disposable standalone Core.
+import assert from "node:assert/strict";
+import {
+  Keypair,
+  hash,
+  Horizon,
+  Operation as O,
+  TransactionBuilder,
+  Transaction,
+} from "@stellar/stellar-sdk";
+import {
+  issuers,
+  asset,
+  input,
+  build,
+  verify,
+  setup,
+  verifySetup,
+} from "@fuse/core";
+import { portfolio } from "../apps/api/network.ts";
+import { route, now, table } from "../apps/api/router.ts";
+const url = "http://127.0.0.1:18573";
+const net = (await (await fetch(url)).json()).network_passphrase;
+assert.equal(net, "Standalone Network ; February 2017");
+const server = new Horizon.Server(url, { allowHttp: true });
+const root = Keypair.fromRawEd25519Seed(hash(Buffer.from(net)));
+const [a, b, p, r, h] = Array.from({ length: 5 }, () => Keypair.random());
+issuers.USDC = a.publicKey();
+issuers.EURC = b.publicKey();
+const usd = asset("USDC"),
+  eur = asset("EURC");
+const load = (k: Keypair) => server.loadAccount(k.publicKey());
+async function send(t: Transaction, ...keys: Keypair[]) {
+  t.sign(...keys);
+  await server.submitTransaction(t);
+}
+async function tx(
+  k: Keypair,
+  ops: ReturnType<typeof O.payment>[],
+  ...keys: Keypair[]
+) {
+  const builder = new TransactionBuilder(await load(k), {
+    networkPassphrase: net,
+    fee: "100",
+  });
+  ops.forEach((op) => builder.addOperation(op));
+  await send(builder.setTimeout(60).build(), k, ...keys);
+}
+await tx(
+  root,
+  [a, b, p, r, h].map((k) =>
+    O.createAccount({ destination: k.publicKey(), startingBalance: "100" }),
+  ),
+);
+await tx(
+  a,
+  [
+    O.changeTrust({ asset: eur }),
+    O.changeTrust({ asset: eur, source: p.publicKey() }),
+    O.payment({
+      asset: eur,
+      source: b.publicKey(),
+      destination: p.publicKey(),
+      amount: "12.1",
+    }),
+    ...[eur, asset("XLM")].map((buying) =>
+      O.manageSellOffer({ selling: usd, buying, amount: "1000", price: "1" }),
+    ),
+  ],
+  p,
+  b,
+);
+for (const owner of [p, r]) {
+  const details = {
+    owner: owner.publicKey(),
+    payer: p.publicKey(),
+    coin: "USDC" as const,
+    expires: now() + 70,
+    sequence: (await load(p)).sequence,
+    feePerOp: "100",
+  };
+  const t = setup(details, net);
+  t.sign(p);
+  if (p !== owner) {
+    assert.throws(() =>
+      verifySetup(t.toXDR(), details, [details.payer, details.owner], net),
+    );
+    t.sign(owner);
+  }
+  await server.submitTransaction(
+    verifySetup(
+      t.toXDR(),
+      details,
+      [...new Set([details.owner, details.payer])],
+      net,
+    ),
+  );
+}
+assert.equal((await load(r)).num_sponsored, 1);
+const funds = async (k: Keypair) => portfolio(await load(k), 5000000n);
+for (const kind of ["rollback", "single", "direct"]) {
+  const i = input.parse({
+    source: p.publicKey(),
+    destination: r.publicKey(),
+    receiveAmount: "20",
+    receiveAsset: "USDC",
+    mode: kind === "direct" ? "direct" : "single",
+    protect: kind === "direct" ? {} : { XLM: "89" },
+  });
+  const plan = await route(
+    {
+      funds: await funds(p),
+      recipient: await funds(r),
+      fee: 100n,
+      sequence: (await load(p)).sequence,
+      ledger: 1,
+      required: false,
+      at: now(),
+    },
+    i,
+    async () => table(() => 10000000n),
+    async (_, n) => [{ out: n, cost: n, path: [] }],
+  );
+  assert(typeof plan !== "string");
+  if (kind !== "direct") assert.equal(plan.legs.length, 2);
+  if (kind === "rollback") plan.intent.destination = h.publicKey();
+  const t = build(plan, net);
+  t.sign(p);
+  verify(t.toXDR(), plan, i, true, net);
+  if (kind === "rollback") {
+    await assert.rejects(server.submitTransaction(t), (e: any) =>
+      e.response.data.extras.result_codes.operations.includes("op_no_trust"),
+    );
+    assert.equal((await funds(p)).EURC.free, 121000000n);
+  } else await server.submitTransaction(t);
+  assert.equal(
+    (await funds(r)).USDC.free,
+    kind === "rollback" ? 0n : kind === "single" ? 200000000n : 400000000n,
+  );
+  assert((await funds(p)).USDC.enabled);
+  console.log(kind, "passed");
+}

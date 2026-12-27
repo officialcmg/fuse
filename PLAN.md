@@ -33,10 +33,17 @@ OpenAPI v1 covers assets, balances, capacity, quotes, unsigned builds, optional 
 - [x] Prior research verified issuer registries and queried all 12 directed pairs at 20, 100 and 1,000 output units. Quotes are snapshots. Direct PYUSD to EURC was dramatically more expensive than routing via USDC.
 - [x] Local Core 30 tests demonstrated atomic conversion, rollback, direct recipient routing and the race that deletes an existing empty trustline. Reject temporary cleanup.
 - [x] Offline wallet SDK signing tests and preliminary symbolic arithmetic checks passed in research. Repeat as repository tests.
-- [ ] Build asset registry, strict amount types, account checks, deterministic routing and reference-price guards. Test depegs, stale providers, tiny amounts and liquidity disappearance.
-- [ ] Verify sequential execution against Stellar Core. Standard RPC simulateTransaction cannot simulate a classic multi-operation payment.
-- [ ] Use Z3 for exact settlement, caps, rounding, reserves and intermediate capacity. Model retry safety in TLA+. Connect models to actual planner and XDR tests with property testing and counterexample fixtures.
-- [ ] Build API, independent verifier and app. Exercise sender setup, sponsored recipient consent, signature rejection, forbidden operations, sequence races and duplicate requests.
+- [x] Build asset registry, strict amount types, account checks, deterministic routing and reference-price guards. Test depegs, stale providers, tiny amounts and liquidity disappearance.
+- [x] Verify sequential execution against Stellar Core. Standard RPC simulateTransaction cannot simulate a classic multi-operation payment.
+- [x] Use Z3 for exact settlement, caps, rounding, reserves and intermediate capacity. Model retry safety in TLA+. Connect models to actual planner and XDR tests with property testing and counterexample fixtures.
+- [x] Build API, independent verifier and app. Exercise sender setup, sponsored recipient consent, signature rejection, forbidden operations, sequence races and duplicate requests.
 - [ ] Test interactive Varial, xBull and LOBSTR approval, network checks and receipt reconstruction. Run authorized mainnet transfers and compare quoted versus actual inputs.
 - [ ] Configure production domains, private database, migrations, rate limits, redacted monitoring, redundancy, health checks, backup restoration and rollback. Verify Git deployments and isolation of private files.
 - [ ] Complete security review and fresh-clone instructions. Keep source private until owner authorizes publication. Full Orbit requires public source before submission.
+
+### Implementation evidence
+
+- `tests/ledger.ts` ran both settlement modes and a missing-trustline rollback on disposable Core. It checked permanent and sponsored setup and both required signatures.
+- `tests/payment.test.ts` checks randomized amounts, XDR, signed envelopes, account changes, missing routes and rejected price inputs. Z3 checks integer lemmas and a missing-fee counterexample. TLC explored 36 states for one intent with an authoritative ledger, up to three relay attempts and replacement after definitive expiry. These are bounded checks and arithmetic proofs, not an end-to-end proof.
+- `tests/api.ts` exercised the live HTTP layer and disposable PostgreSQL with intercepted network responses. Duplicate submits produced one relay call. A timeout reconciled to a confirmed receipt. A separate read-only mainnet test built and verified unsigned XDR.
+- Browser smoke checks exercised 1280, 390 and 320 pixel layouts, settings, memo entry, wallet picker and documentation. Production dependency audit reported no known issues after updating overrides.
