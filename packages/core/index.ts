@@ -48,7 +48,7 @@ export function ceiling(n: bigint, bps: number) {
     Number.isInteger(bps) && bps >= 0 && bps <= 100,
     "Invalid price tolerance.",
   );
-  return (n * (10000n + BigInt(bps)) + 9999n) / 10000n;
+  return (n * (10000n + BigInt(bps))) / 10000n;
 }
 export function base(address: string) {
   return address.startsWith("M")

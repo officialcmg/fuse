@@ -59,6 +59,8 @@ const status = tx.extend({
       fee: str,
       closed: str,
       operations: z.array(operation),
+      error: str.optional(),
+      expectedOperations: num.optional(),
       debits: z
         .array(z.object({ coin, amount: str, estimate: str, cap: str }))
         .optional(),

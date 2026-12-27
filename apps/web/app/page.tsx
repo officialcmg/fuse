@@ -47,6 +47,10 @@ async function api(path: string, data?: unknown) {
         }
       : {}),
   });
+  if (res.status === 404 && path.startsWith("status/"))
+    throw Error(
+      "Fuse has no record of this hash. Check the transaction on Stellar before taking further action.",
+    );
   const value = await res.json();
   if (!res.ok) throw Error(value.error || "Request failed.");
   return value;
@@ -59,6 +63,7 @@ type Status = {
   hash: string;
   status: string;
   receipt?: {
+    error?: string;
     ledger: number;
     fee: string;
     debits?: { coin: Coin; amount: string; estimate: string; cap: string }[];
@@ -78,10 +83,11 @@ const nav = [
   ["Activity", History],
 ] as const;
 const terminal = (s: string) => ["confirmed", "failed", "expired"].includes(s);
-const historyKey = "fuse.transactions";
-function stored(): string[] {
+const historyKey = (address: string) => "fuse.transactions." + address;
+const activeKey = (address: string) => "fuse.unresolved." + address;
+function stored(address: string): string[] {
   try {
-    return JSON.parse(localStorage.getItem(historyKey) || "[]").filter(
+    return JSON.parse(localStorage.getItem(historyKey(address)) || "[]").filter(
       (s: string) => /^[0-9a-f]{64}$/.test(s),
     );
   } catch {
@@ -148,15 +154,29 @@ export default function Home() {
   const source = connected?.address || "";
   const remaining = quote ? quote.plan.expires - clock : 0;
   const pending = status && !terminal(status.status);
+  const [notice, setNotice] = useState("");
+  const [checkAgain, recheck] = useState(0);
+  const activeWallet = useRef("");
+  function switchWallet(wallet?: Connected) {
+    const address = wallet?.address ?? "";
+    const saved = address && localStorage.getItem(activeKey(address));
+    if (saved && !/^[0-9a-f]{64}$/.test(saved))
+      throw Error(
+        "Invalid recovery hash. Check your wallet activity before continuing.",
+      );
+    activeWallet.current = address;
+    retry.current = null;
+    setConnected(wallet);
+    recheck(0);
+    setNotice("");
+    setHistory(address ? stored(address) : []);
+    setStatus(
+      saved && /^[0-9a-f]{64}$/.test(saved)
+        ? { hash: saved, status: "recovering" }
+        : undefined,
+    );
+  }
   useEffect(() => {
-    setHistory(stored());
-    const last = stored()[0];
-    if (last)
-      api("status/" + last)
-        .then((s) => {
-          if (!terminal(s.status)) setStatus((current) => current ?? s);
-        })
-        .catch(() => {});
     const q = new URLSearchParams(location.search);
     if (q.has("to")) setDestination(q.get("to") || "");
     if (coins.includes(q.get("asset") as Coin)) setCoin(q.get("asset") as Coin);
@@ -175,46 +195,77 @@ export default function Home() {
     return () => clearInterval(timer);
   }, [quote]);
   useEffect(() => {
+    if (!source || !status) return;
+    const { hash } = status;
     if (!pending) {
       retry.current = null;
-      return;
+      if (localStorage.getItem(activeKey(source)) === hash)
+        localStorage.removeItem(activeKey(source));
+      if (!status.receipt?.error) return;
     }
-    let checking = false;
-    const timer = setInterval(async () => {
-      if (checking) return;
+    let checking = false,
+      cancelled = false;
+    const stopped = () => cancelled || activeWallet.current !== source;
+    async function poll() {
+      if (checking || stopped()) return;
+      checking = true;
       try {
-        checking = true;
-        let s = await api("status/" + status.hash);
+        let result: Status = await api("status/" + hash);
+        if (stopped()) return;
+        check(result.hash === hash, "Unexpected transaction hash.");
         const saved = retry.current;
         if (
           saved &&
-          saved.hash === status.hash &&
+          saved.hash === hash &&
           saved.left > 0 &&
-          s.status === "unknown" &&
+          (result.status === "built" || result.status === "unknown") &&
           Date.now() >= saved.next &&
           Date.now() < saved.until
         ) {
           saved.next = Date.now() + 15000;
           saved.left--;
-          s = await api("submit", {
+          result = await api("submit", {
             id: saved.id,
             xdr: saved.xdr,
             retry: true,
           });
+          if (stopped()) return;
+          check(result.hash === hash, "Unexpected transaction hash.");
         }
         if (saved && Date.now() >= saved.until) retry.current = null;
-        if (terminal(s.status)) {
-          setStatus((current) => (current?.hash === s.hash ? s : current));
-          clearInterval(timer);
-          if (source) refresh(source).catch(() => {});
-        }
-      } catch {
+        if (terminal(result.status)) {
+          if (pending || !result.receipt?.error) {
+            setNotice("");
+            setStatus((current) =>
+              current?.hash === hash &&
+              (!terminal(current.status) || current.receipt?.error)
+                ? result
+                : current,
+            );
+            if (pending) refresh(source).catch(() => {});
+          }
+        } else if (!retry.current || retry.current.left === 0) {
+          setNotice(
+            "Automatic relay is unavailable. Check the transaction link while Fuse continues to verify settlement or expiry.",
+          );
+        } else setNotice("");
+      } catch (e) {
+        if (!stopped())
+          setNotice(
+            (e instanceof Error ? e.message : "Status unavailable.") +
+              " Check again or view the transaction on Stellar.",
+          );
       } finally {
         checking = false;
       }
-    }, 4500);
-    return () => clearInterval(timer);
-  }, [status, source]);
+    }
+    const timer = setInterval(poll, 4500);
+    if (status.status === "recovering" || checkAgain > 0) void poll();
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [status, source, checkAgain, pending]);
   useEffect(() => {
     setCapacity(undefined);
   }, [coin, amount, destination, source, mode, protect, exclude, bps]);
@@ -238,8 +289,9 @@ export default function Home() {
       setBusy("");
     }
   }
-  async function refresh(address: string) {
+  async function refresh(address: string, connecting = false) {
     const data = await api("balances/" + address);
+    if (!connecting && activeWallet.current !== address) return [];
     setReserve(data.baseReserve);
     setBalances(data.balances);
     return data.balances as Balance[];
@@ -301,6 +353,10 @@ export default function Home() {
   }
   async function pay() {
     if (!quote || !connected) return;
+    check(
+      !pending && !localStorage.getItem(activeKey(source)),
+      "Check the previous payment before signing.",
+    );
     const { plan, intent, id, hash } = quote;
     const { xdr } = await api("build", { id });
     check(
@@ -316,8 +372,18 @@ export default function Home() {
       hex(verify(signed, plan, intent, true).hash()) === hash,
       "Signature mismatch.",
     );
-    const list = [hash, ...stored().filter((h) => h !== hash)].slice(0, 25);
-    localStorage.setItem(historyKey, JSON.stringify(list));
+    check(
+      activeWallet.current === source &&
+        !localStorage.getItem(activeKey(source)),
+      "Check the previous payment before sending.",
+    );
+    const list = [hash, ...stored(source).filter((h) => h !== hash)].slice(
+      0,
+      25,
+    );
+    localStorage.setItem(historyKey(source), JSON.stringify(list));
+    localStorage.setItem(activeKey(source), hash);
+    setNotice("");
     setHistory(list);
     retry.current = {
       hash,
@@ -336,7 +402,9 @@ export default function Home() {
         current?.hash === hash && !terminal(current.status) ? result : current,
       );
     try {
-      accept(await api("submit", { id, xdr: signed }));
+      const result = await api("submit", { id, xdr: signed });
+      check(result.hash === hash, "Unexpected transaction hash.");
+      accept(result);
     } catch {
       accept({ hash, status: "unknown" });
     }
@@ -755,8 +823,8 @@ export default function Home() {
                   onClick={() =>
                     run("Connecting", async () => {
                       const c = await waitForWallet(connect(name));
-                      await refresh(c.address);
-                      setConnected(c);
+                      await refresh(c.address, true);
+                      switchWallet(c);
                       open("");
                     })
                   }
@@ -789,7 +857,7 @@ export default function Home() {
               <button
                 className="option"
                 onClick={() => {
-                  setConnected(undefined);
+                  switchWallet();
                   setBalances([]);
                   setQuote(undefined);
                   open("");
@@ -918,6 +986,20 @@ export default function Home() {
                   open. Do not send another payment while we check.
                 </p>
               )}
+              {status.receipt?.error && (
+                <p role="alert">Settlement confirmed. {status.receipt.error}</p>
+              )}
+              {(notice || status.receipt?.error) && (
+                <>
+                  {notice && <p role="alert">{notice}</p>}
+                  <button
+                    className="option"
+                    onClick={() => recheck((v) => v + 1)}
+                  >
+                    Check again
+                  </button>
+                </>
+              )}
               {status.receipt && (
                 <>
                   <p>
@@ -930,7 +1012,9 @@ export default function Home() {
                       {trim(d.estimate)} · Max {trim(d.cap)}
                     </p>
                   ))}
-                  <b>Ledger operations</b>
+                  {status.receipt.operations.length > 0 && (
+                    <b>Ledger operations</b>
+                  )}
                   {status.receipt.operations.map((o) => (
                     <p key={o.id}>
                       {trim(o.debit)} {o.asset} → {trim(o.credit)} {o.output} ·{" "}

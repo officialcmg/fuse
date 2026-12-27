@@ -50,7 +50,7 @@ await sql`create table if not exists payments(
  plan jsonb not null, expires bigint not null, status text not null default 'quoted',receipt jsonb)`;
 await sql`create unique index if not exists in_flight on payments(source) where status in ('pending','unknown')`;
 await sql`create index if not exists cleanup on payments(expires)`;
-await sql`alter table payments add column if not exists envelope_digest text,add column if not exists attempts int not null default 0,add column if not exists attempted_at bigint`;
+await sql`alter table payments add column if not exists envelope_digest text,add column if not exists attempts int not null default 0,add column if not exists attempted_at bigint,add column if not exists next_check bigint not null default 0,add column if not exists deferrals integer not null default 0`;
 await sql`create table if not exists developers (key_digest text primary key,enabled boolean not null default true, requests bigint not null default 0)`;
 const digest = (v: string) => createHash("sha256").update(v).digest("hex");
 const app = Fastify({
@@ -286,16 +286,51 @@ const view = (row: any) => ({
 // The worker and status poller can run before the relay POST returns.
 const relayTimeoutMs = 12000;
 const pendingGraceSeconds = relayTimeoutMs / 1000 + 3;
+async function enrich(row: any) {
+  if (row.status !== "confirmed" || !row.receipt?.error) return view(row);
+  const receipt = { ...row.receipt };
+  const path = "/transactions/" + row.hash;
+  try {
+    const ops = (await query(path + "/operations?limit=100"))._embedded.records;
+    check(ops.length === receipt.expectedOperations, "Receipt pending.");
+    receipt.operations = ops.map((o: any) => ({
+      id: o.id,
+      asset:
+        o.source_asset_code ??
+        (o.type === "payment" ? o.asset_code : undefined) ??
+        "XLM",
+      debit: o.source_amount ?? o.amount,
+      destination: o.to_muxed ?? o.to,
+      credit: o.amount,
+      output: o.asset_code ?? "XLM",
+    }));
+    receipt.debits = actualDebits(row.plan, receipt.operations);
+  } catch {
+    console.warn("Confirmed payment receipt deferred");
+    return view(row);
+  }
+  delete receipt.error;
+  delete receipt.expectedOperations;
+  const [updated] = await sql`update payments set receipt=${sql.json(receipt)}
+      where id=${row.id} and status='confirmed' and receipt ? 'error' returning *`;
+  return view(updated ?? (await find(row.id)));
+}
 async function reconcile(row: any) {
-  if (["failed", "confirmed", "expired"].includes(row.status)) return view(row);
+  if (["failed", "confirmed", "expired"].includes(row.status))
+    return enrich(row);
   const path = "/transactions/" + row.hash;
   const overdue = now() > Number(row.expires) + 20;
-  const l = overdue ? await ledger() : null;
+  const l = overdue ? await ledger().catch(() => null) : null;
   const tx = await query(path, true);
   let status = row.status,
     receipt: any = null;
   if (tx) {
-    check(tx.hash === row.hash, "Transaction mismatch.");
+    check(
+      tx.hash === row.hash &&
+        typeof tx.successful === "boolean" &&
+        Number.isInteger(tx.ledger),
+      "Transaction mismatch.",
+    );
     status = tx.successful ? "confirmed" : "failed";
     receipt = {
       ledger: tx.ledger,
@@ -304,21 +339,8 @@ async function reconcile(row: any) {
       operations: [],
     };
     if (tx.successful) {
-      const ops = (await query(path + "/operations?limit=100"))._embedded
-        .records;
-      check(ops.length === tx.operation_count, "Receipt pending.");
-      receipt.operations = ops.map((o: any) => ({
-        id: o.id,
-        asset:
-          o.source_asset_code ??
-          (o.type === "payment" ? o.asset_code : undefined) ??
-          "XLM",
-        debit: o.source_amount ?? o.amount,
-        destination: o.to_muxed ?? o.to,
-        credit: o.amount,
-        output: o.asset_code ?? "XLM",
-      }));
-      receipt.debits = actualDebits(row.plan, receipt.operations);
+      receipt.expectedOperations = tx.operation_count;
+      receipt.error = "Receipt details unavailable. Check again shortly.";
     }
   } else if (
     l &&
@@ -341,7 +363,7 @@ async function reconcile(row: any) {
   // A verified receipt for this immutable hash supersedes any in-flight status.
   const [updated] =
     await sql`update payments set status=${status},receipt=${receipt ? sql.json(receipt) : null} where id=${row.id} and status not in ('confirmed','failed','expired') returning *`;
-  return view(updated ?? (await find(row.id)));
+  return enrich(updated ?? (await find(row.id)));
 }
 app.post("/v1/submit", async (req) => {
   const b = envelope
@@ -374,7 +396,7 @@ app.post("/v1/submit", async (req) => {
   }
   await fresh(row.plan);
   const [pending] =
-    await sql`update payments set status='pending',envelope_digest=${fingerprint},attempts=attempts+1,attempted_at=${now()} where id=${row.id} and status=${row.status} and attempts=${row.attempts} and expires>${now() + 3} returning *`;
+    await sql`update payments set status='pending',next_check=${now() + pendingGraceSeconds},deferrals=0,envelope_digest=${fingerprint},attempts=attempts+1,attempted_at=${now()} where id=${row.id} and status=${row.status} and attempts=${row.attempts} and expires>${now() + 3} returning *`;
   if (!pending) return view(await find(row.id));
   try {
     const response = await fetch(horizon + "/transactions", {
@@ -395,37 +417,60 @@ app.post("/v1/submit", async (req) => {
     return view(await find(row.id));
   }
 });
-app.get("/v1/status/:hash", async (req) => {
+app.get("/v1/status/:hash", async (req, res) => {
   const { hash } = z
     .object({ hash: z.string().regex(/^[0-9a-f]{64}$/) })
     .parse(req.params);
   const [row] = await sql`select * from payments where hash=${hash}`;
-  check(row, "Unknown transaction.");
+  if (!row)
+    return res.code(404).send({
+      error: "Transaction record unavailable. Check Stellar by hash.",
+    });
   return reconcile(row);
 });
 let running = false;
-const worker = setInterval(async () => {
+export async function reconcileBatch() {
   if (running) return;
   running = true;
   try {
-    await sql.begin(async (lock) => {
+    // Lease rows briefly in a single transaction. Never hold locks during network I/O.
+    const rows = await sql.begin(async (lock) => {
       const [job] =
         await lock`select pg_try_advisory_xact_lock(78090311) as acquired`;
-      if (!job.acquired) return;
-      const pending =
-        await lock`select * from payments where status in ('pending','unknown') order by expires limit 15`;
-      for (const row of pending)
-        await reconcile(row).catch(() =>
-          console.error("Reconciliation deferred"),
-        );
+      if (!job.acquired) return [];
       await lock`delete from payments where expires<${now() - 86400} and status not in ('pending','unknown')`;
+      return await lock`with due as (
+        select id from payments where next_check<=${now()} and
+        (status in ('pending','unknown') or (status='confirmed' and receipt ? 'error'))
+        order by next_check,expires,id limit 15 for update skip locked
+      ) update payments p set next_check=${now() + 120} from due where p.id=due.id returning p.*`;
     });
-  } catch {
-    console.error("Database unavailable");
+    const queue = rows as postgres.Row[];
+    await Promise.all(
+      Array.from({ length: 4 }, async () => {
+        for (let row = queue.shift(); row; row = queue.shift()) {
+          let deferred = true;
+          try {
+            const result = await reconcile(row);
+            deferred = !!result.receipt?.error;
+          } catch {
+            console.warn("Reconciliation deferred");
+          }
+          const failures = deferred ? Math.min(4, row.deferrals + 1) : 0;
+          await sql`update payments set next_check=${now() + Math.min(120, 15 * 2 ** failures)},deferrals=${failures}
+          where id=${row.id} and next_check=${row.next_check}`;
+        }
+      }),
+    );
   } finally {
     running = false;
   }
-}, 15000);
+}
+const worker = setInterval(
+  () =>
+    reconcileBatch().catch(() => console.error("Reconciliation unavailable")),
+  15000,
+);
 await app.listen({ port: Number(process.env.PORT || 8080), host: "0.0.0.0" });
 export async function shutdown() {
   process.off("SIGTERM", shutdown);

@@ -16,7 +16,7 @@ const [n, bps, balance, reserve, fee, floor, owed, existing, limit, a, b] = [
   "b",
 ].map((x) => Int.const(x));
 const numerator = n.mul(bps.add(10000)),
-  cap = numerator.add(9999).div(10000);
+  cap = numerator.div(10000);
 const usable = balance.sub(reserve).sub(fee).sub(floor);
 async function prove(
   label: string,
@@ -30,11 +30,16 @@ async function prove(
   console.log(label, expected);
 }
 await prove(
-  "Cap covers price",
+  "Strict percentage bound",
   [n.gt(0), bps.ge(0)],
-  cap.mul(10000).ge(numerator),
+  cap.mul(10000).le(numerator),
 );
-await prove("Minimal integer cap", [], cap.sub(1).mul(10000).lt(numerator));
+await prove(
+  "Largest safe integer cap",
+  [],
+  cap.add(1).mul(10000).gt(numerator),
+);
+await prove("Estimate fits", [n.gt(0), bps.ge(0)], cap.ge(n));
 await prove(
   "Reserve and protected amount remain",
   [cap.le(usable), a.le(cap)],

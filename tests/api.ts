@@ -2,6 +2,7 @@
 import { Keypair, Networks, TransactionBuilder } from "@stellar/stellar-sdk";
 import assert from "node:assert/strict";
 import { verify } from "@fuse/core";
+import { createRequire } from "node:module";
 import { now } from "../apps/api/router.ts";
 const key = Keypair.random(),
   source = key.publicKey(),
@@ -189,6 +190,62 @@ try {
   const result = await call("submit", { id: third.id, xdr: slow.toXDR() });
   assert.equal(result.status, "confirmed");
   assert.equal(result.receipt.ledger, 8);
+  await call("status/" + "f".repeat(64), undefined, 404);
+  const db = createRequire(new URL("../apps/api/main.ts", import.meta.url))(
+    "postgres",
+  )(process.env.DATABASE_URL);
+  try {
+    const hashes = Array.from({ length: 16 }, (_, j) =>
+      (j + 1).toString(16).padStart(64, "0"),
+    );
+    for (const [j, h] of hashes.entries()) {
+      await db`insert into payments(id,hash,source,plan,status,expires,attempted_at) values(gen_random_uuid(),${h},${h},${db.json(plan)},'pending',${now() + j + 50},${now()})`;
+    }
+    let opsMode = "offline";
+    globalThis.fetch = async (url, opts) => {
+      const path = new URL(String(url)).pathname;
+      if (hashes.slice(0, 15).some((h) => path.endsWith(h)))
+        throw Error("deferred");
+      if (path.endsWith("/operations")) {
+        if (opsMode === "offline") throw Error("offline");
+        if (opsMode === "invalid")
+          return Response.json({
+            _embedded: {
+              records: [{ type: "payment", amount: "3", to: destination }],
+            },
+          });
+      }
+      return provider(url, opts);
+    };
+    await api.reconcileBatch();
+    assert.equal(
+      (await db`select * from payments where deferrals=1`).length,
+      15,
+    );
+    await api.reconcileBatch();
+    const h = hashes[15];
+    const [known] = await db`select * from payments where hash=${h}`;
+    assert.equal(known.status, "confirmed");
+    assert(known.receipt.error);
+    opsMode = "invalid";
+    const partial = await call("status/" + h);
+    assert.equal(partial.status, "confirmed");
+    assert(partial.receipt.error);
+    assert.deepEqual(partial.receipt.operations, []);
+    assert.equal(
+      (await call("submit", { id: known.id, xdr: signed.xdr, retry: true }))
+        .status,
+      "confirmed",
+    );
+    assert.equal(posts, 3);
+    opsMode = "ready";
+    const recovered = await call("status/" + h);
+    assert.equal(recovered.receipt.error, undefined);
+    assert.equal(recovered.receipt.operations[0].debit, "2");
+  } finally {
+    await db`delete from payments where source=hash`;
+    await db.end();
+  }
   console.log(
     "HTTP, signature, sequence race, duplicate, timeout and receipt passed",
   );

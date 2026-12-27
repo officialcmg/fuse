@@ -73,10 +73,13 @@ const receipt = await fetch(base + '/status/' + hash)
           reconciliation. Never create a replacement while the first payment
           could settle. Included failures may consume fees. You can also submit
           directly through Stellar. Check the ledger explorer after API records
-          expire in 24 hours. For unknown status, retry only the identical
-          signed XDR with retry set to true. The relay rechecks the hash and
-          permits at most three attempts with ten seconds between them while
-          valid. The web app holds that envelope only in memory.
+          expire in 24 hours. A missing record cannot prove non-inclusion. A
+          confirmed receipt with an error means settlement succeeded and details
+          are still unavailable. Poll for details without resubmitting. If
+          submission was interrupted and status is built or unknown, retry only
+          the identical signed XDR with retry set to true. The relay rechecks
+          the hash and permits at most three attempts with ten seconds between
+          them while valid. The web app holds that envelope only in memory.
         </p>
         <p>
           Public access is limited to 60 requests per minute per IP and 12 on

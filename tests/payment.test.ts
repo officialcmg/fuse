@@ -22,7 +22,7 @@ import {
   validate,
 } from "@fuse/core";
 import { route, guard, now, table, type Snapshot } from "../apps/api/router.ts";
-import { references } from "../apps/api/network.ts";
+import { portfolio, references } from "../apps/api/network.ts";
 const key = Keypair.random(),
   source = key.publicKey(),
   destination = Keypair.random().publicKey();
@@ -69,7 +69,9 @@ test("integer roundtrip and tight caps", () => {
         const cap = ceiling(n, b),
           actual = n * (10000n + BigInt(b));
         assert.equal(units(fmt(n)), n);
-        assert(cap * 10000n >= actual && (cap - 1n) * 10000n < actual);
+        assert(
+          cap >= n && cap * 10000n <= actual && (cap + 1n) * 10000n > actual,
+        );
       },
     ),
   );
@@ -223,4 +225,138 @@ test("observed price impact, movement and age adjust tolerance within hard caps"
   assert(calibrated(["XLM", "USDC"], 75, 10, 5, 4) > baseline);
   assert.equal(calibrated(["XLM", "USDC"], 4, 300, 80, 20), 4);
   assert.equal(calibrated(["PYUSD", "USDC"], 75, 300, 80, 20), 10);
+});
+
+test("strict bps cannot round up even one atomic unit", async () => {
+  assert.equal(ceiling(100n, 1), 100n);
+  assert.equal(ceiling(9999n, 1), 9999n);
+  assert.equal(ceiling(10000n, 1), 10001n);
+  const i = {
+    ...intent,
+    receiveAmount: fmt(100n),
+    maxSlippageBps: 1,
+    exclude: ["USDC", "PYUSD", "EURC"] as typeof intent.exclude,
+  };
+  const p = await plan(snapshot(), i);
+  assert.equal(units(p.legs[0].cap), 100n);
+  const xdr = build(p).toXDR();
+  verify(xdr, p, i);
+  p.legs[0].cap = fmt(101n);
+  assert.throws(() => verify(xdr, p, i));
+});
+test("sender room includes buying liabilities and is rechecked before submission", async () => {
+  const s = snapshot();
+  s.funds.USDC = portfolio(
+    {
+      subentry_count: 1,
+      num_sponsored: 0,
+      num_sponsoring: 0,
+      balances: [
+        {
+          asset_type: "credit_alphanum4",
+          asset_code: "USDC",
+          asset_issuer: asset("USDC").getIssuer(),
+          limit: "21",
+          balance: "3",
+          buying_liabilities: "1",
+          selling_liabilities: "0",
+          is_authorized: true,
+        },
+      ],
+    },
+    5000000n,
+  ).USDC;
+  assert.equal(s.funds.USDC.room, units("17"));
+  const p = await plan(s);
+  guard(p, s, rates);
+  s.funds.USDC.room--;
+  await assert.rejects(plan(s), /temporary receiving/);
+  // Even with additional output funds, the frozen legs still need the original room.
+  s.funds.USDC.free++;
+  assert.throws(() => guard(p, s, rates), /temporary receiving/);
+  s.funds.USDC.room = 0n;
+  const direct = { ...intent, mode: "direct" as const };
+  guard(await plan(s, direct), s, rates);
+  for (const i of [intent, direct]) {
+    s.recipient.USDC.room = units("20") - 1n;
+    await assert.rejects(plan(s, i), /Recipient has insufficient/);
+  }
+});
+test("allocation budgets the exact fee and tries strict receive on thin books", async () => {
+  for (const mode of ["direct", "single"] as const) {
+    const s = snapshot(),
+      ops = mode === "direct" ? 1n : 2n;
+    const i = {
+      ...intent,
+      mode,
+      receiveAmount: "1",
+      protect: { XLM: "2" },
+      maxSlippageBps: 0,
+      exclude: ["USDC", "EURC", "PYUSD"] as typeof intent.exclude,
+    };
+    s.funds.XLM.free = units("3") + ops * s.fee;
+    const thin = () =>
+      route(
+        s,
+        i,
+        async () => rates,
+        async (c, n, k) =>
+          k === "receive" && n === units("1")
+            ? [{ cost: n, out: n, path: [] }]
+            : [],
+      );
+    assert.equal(((await thin()) as Plan).fee, String(ops * s.fee));
+    s.funds.XLM.free--;
+    await assert.rejects(thin);
+    s.funds.XLM.free = units("2") + ops * s.fee;
+    const stable = {
+      ...i,
+      exclude: ["USDC", "XLM", "PYUSD"] as typeof intent.exclude,
+    };
+    assert.equal((await plan(s, stable)).fee, String(ops * s.fee));
+    s.funds.XLM.free--;
+    await assert.rejects(plan(s, stable));
+  }
+});
+test("direct payment can avoid a second fee even with some output asset available", async () => {
+  const s = snapshot();
+  s.funds.XLM.free = s.fee;
+  const p = await plan(s, { ...intent, receiveAmount: "4", mode: "direct" });
+  assert.equal(p.fee, String(s.fee));
+  assert.deepEqual(
+    p.legs.map((l) => l.coin),
+    ["EURC"],
+  );
+});
+test("a thin book can fill the last small residual", async () => {
+  const s = snapshot();
+  const i = { ...intent, receiveAmount: "13.01", maxSlippageBps: 0 };
+  const p = (await route(
+    s,
+    i,
+    async () => rates,
+    async (c, n, k) =>
+      c === "XLM" && (k === "send" || n > units("0.01"))
+        ? []
+        : [{ cost: n, out: n, path: [] }],
+  )) as Plan;
+  assert.equal(
+    units(p.legs.find((l) => l.coin === "XLM")!.output),
+    units("0.01"),
+  );
+  guard(p, s, rates);
+});
+test("one fee suffices for capacity using only existing output", async () => {
+  const s = snapshot();
+  s.funds.XLM.free = s.fee;
+  for (const mode of ["single", "direct"] as const) {
+    const value = await route(
+      s,
+      { ...intent, mode, exclude: ["EURC", "PYUSD"] },
+      async () => rates,
+      async () => [],
+      true,
+    );
+    assert.equal(value, fmt(units("3")));
+  }
 });

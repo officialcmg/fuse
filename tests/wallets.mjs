@@ -12,10 +12,12 @@ try {
     "reject",
     "wrong",
     "setup",
+    "before",
+    "after",
+    "lost",
+    "partial",
   ]) {
-    const name = ["reject", "wrong", "setup"].includes(scenario)
-      ? "Varial"
-      : scenario;
+    const name = !["xBull", "LOBSTR"].includes(scenario) ? "Varial" : scenario;
     const page = await browser.newPage({ serviceWorkers: "block" });
     page.setDefaultTimeout(5000);
     const key = Keypair.random(),
@@ -25,7 +27,11 @@ try {
       plan,
       xdr,
       hash,
-      submissions = 0;
+      submissions = 0,
+      envelope,
+      confirmed,
+      missing = true;
+    const other = Keypair.random().publicKey();
     await page.route("**/*", async (route) => {
       const request = route.request(),
         url = new URL(request.url());
@@ -81,9 +87,27 @@ try {
         case "build":
           json = { xdr, hash };
           break;
+        case "status":
+          assert.equal(url.pathname.split("/").pop(), hash);
+          if (scenario === "lost" && missing)
+            return route.fulfill({
+              status: 404,
+              json: { error: "missing" },
+              headers: { "access-control-allow-origin": "*" },
+            });
+          json =
+            scenario === "before" && submissions === 1
+              ? { hash, status: "built" }
+              : confirmed;
+          break;
         case "submit":
           verify(request.postDataJSON().xdr, plan, plan.intent, true);
           submissions++;
+          if (envelope) {
+            assert.equal(request.postDataJSON().xdr, envelope);
+            assert.equal(request.postDataJSON().retry, true);
+          }
+          envelope = request.postDataJSON().xdr;
           const operations = [
             {
               id: "1",
@@ -112,6 +136,22 @@ try {
               debits: actualDebits(plan, operations),
             },
           };
+          confirmed = json;
+          if (
+            ["before", "after", "lost"].includes(scenario) &&
+            submissions === 1
+          )
+            return route.abort();
+          if (scenario === "partial")
+            json = {
+              ...json,
+              receipt: {
+                ledger: 17,
+                fee: "200",
+                operations: [],
+                error: "Receipt deferred.",
+              },
+            };
           break;
         default:
           return route.abort();
@@ -152,7 +192,7 @@ try {
             {
               source: m.source.replace("REQUEST", "RESPONSE"),
               messagedId: m.messageId,
-              publicKey: source,
+              publicKey: window.fixtureAddress || source,
               networkDetails: { networkPassphrase },
               signerAddress: source,
               signedTransaction: signed,
@@ -194,11 +234,58 @@ try {
         console.log("declined signature stopped");
         continue;
       }
-      await page.getByText(/Spent 40.01 XLM/).waitFor();
+      if (scenario === "lost") {
+        await page.getByText(/Fuse has no record/).waitFor({ timeout: 12000 });
+        assert.equal(
+          await page.evaluate(
+            (x) => JSON.stringify(localStorage).includes(x),
+            envelope,
+          ),
+          false,
+        );
+        await page.reload({ waitUntil: "networkidle" });
+        const reconnect = async () => {
+          await page
+            .getByText("Connect wallet", { exact: true })
+            .last()
+            .click();
+          await page.getByText(name, { exact: true }).click();
+        };
+        await reconnect();
+        await page.getByText("View pending payment").click();
+        await page.getByText(/Fuse has no record/).waitFor();
+        await page.getByLabel("Close", { exact: true }).click();
+        await page
+          .locator("header button")
+          .filter({ hasText: source.slice(0, 6) })
+          .click();
+        await page.getByText("Disconnect", { exact: true }).click();
+        await page.evaluate((address) => {
+          window.fixtureAddress = address;
+        }, other);
+        await reconnect();
+        await page.getByText("Review payment", { exact: true }).waitFor();
+        assert.equal(submissions, 1);
+        missing = false;
+        await page.reload({ waitUntil: "networkidle" });
+        await reconnect();
+        await page.getByText("Review payment", { exact: true }).waitFor();
+        assert.equal(submissions, 1);
+        await page.close();
+        console.log(
+          "Reload, missing status, wallet switch and restoration passed",
+        );
+        continue;
+      }
+      if (scenario === "partial") {
+        await page.getByText(/Settlement confirmed/).waitFor();
+        await page.getByText("Check again", { exact: true }).click();
+      }
+      await page.getByText(/Spent 40.01 XLM/).waitFor({ timeout: 25000 });
       await page.getByText(/Spent 8 USDC/).waitFor();
       await page.getByText("confirmed", { exact: true }).waitFor();
-      assert.equal(submissions, 1);
-      console.log(name, "simulated approval passed");
+      assert.equal(submissions, scenario === "before" ? 2 : 1);
+      console.log(scenario, "simulated approval passed");
     } catch (e) {
       console.error((await page.locator("body").innerText()).slice(-300));
       throw e;
