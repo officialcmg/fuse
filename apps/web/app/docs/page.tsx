@@ -82,10 +82,12 @@ const receipt = await fetch(base + '/status/' + hash)
           them while valid. The web app holds that envelope only in memory.
         </p>
         <p>
-          Public access is limited to 60 requests per minute per IP and 12 on
-          quote and capacity routes. Registered server integrations may supply
-          X-API-Key for usage accounting. Never embed a developer credential in
-          a browser.
+          Anonymous clients have 240 requests per minute per IP. Quotes and
+          capacity share 60 of those requests, with up to 12 per source wallet.
+          A verified X-API-Key has its own budget of 600 requests per minute,
+          including 120 for quotes and capacity and the same wallet limit. Keep
+          keys on your server. Respect Retry-After on 429 and 503 responses. If
+          submission is uncertain, check the original hash before retrying.
         </p>
         <h2>Accounts and reserves</h2>
         <p>

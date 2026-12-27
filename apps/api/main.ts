@@ -1,6 +1,14 @@
 import Fastify from "fastify";
 import cors from "@fastify/cors";
-import rate from "@fastify/rate-limit";
+import {
+  quoting,
+  relay,
+  redis,
+  limit,
+  available,
+  throttle,
+} from "./traffic.ts";
+import type { FastifyRequest } from "fastify";
 import postgres from "postgres";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -62,16 +70,21 @@ await app.register(cors, {
   origin: "*",
   allowedHeaders: ["Content-Type", "X-API-Key"],
 });
-await app.register(rate, { max: 60, timeWindow: 60000 });
+const clients = new WeakMap<FastifyRequest, string>();
 app.addHook("onRequest", async (req, res) => {
   const key = req.headers["x-api-key"];
-  if (key === undefined) return;
+  if (req.routeOptions.url === "/health/ready") return;
+  if (key === undefined) return limit("ip:" + req.ip, 240);
+  await limit("auth:" + req.ip, 1200);
   const accepted =
     typeof key === "string" &&
     key.length <= 256 &&
     (await sql`update developers set requests=requests+1 where key_digest=${digest(key)} and enabled returning enabled`);
   if (!accepted || !accepted.length)
     return res.status(401).send({ error: "Invalid developer key." });
+  const client = "dev:" + digest(String(key));
+  clients.set(req, client);
+  await limit(client, 600);
 });
 app.addHook("onResponse", async (req, res) => {
   if (req.routeOptions.url === "/health/ready") return;
@@ -100,6 +113,8 @@ app.setErrorHandler((e: any, req, res) => {
             : 503;
   if (code === 503)
     console.error("Request unavailable", req.routeOptions.url, e.name);
+  if (code === 503 || code === 429)
+    res.header("Retry-After", String(e.retry ?? 2));
   res.status(code).send({
     error:
       code === 409
@@ -113,7 +128,7 @@ app.setErrorHandler((e: any, req, res) => {
               : "Service unavailable. Check status before retrying.",
   });
 });
-app.get("/health/ready", { config: { rateLimit: false } }, async () => {
+app.get("/health/ready", async () => {
   await sql`select 1`;
   return { ready: true };
 });
@@ -193,30 +208,39 @@ async function quote(raw: unknown, capacity: boolean) {
     capacity,
   );
 }
-const costly = { config: { rateLimit: { max: 12, timeWindow: 60000 } } };
-app.post("/v1/capacity", costly, async (req) => {
-  const i = input.parse(req.body),
-    s = await snapshot(i);
-  const r = await market(i);
-  const value =
-    coins.reduce(
-      (sum, c) => sum + (s.funds[c].enabled ? s.funds[c].free * r[c] : 0n),
-      0n,
-    ) / scale;
-  return {
-    indicative: await route(
-      s,
-      i,
-      async () => r,
-      paths(i.receiveAsset, s.ledger),
-      true,
-    ),
-    portfolioUSD:
-      String(value / scale) + "." + String(value % scale).padStart(7, "0"),
-  };
-});
+const costly = {
+  preHandler: async (req: FastifyRequest) => {
+    const dev = clients.get(req);
+    const owner = dev ?? "ip:" + req.ip;
+    await limit("wallet:" + owner + ":" + input.parse(req.body).source, 12);
+    await limit("discovery:" + owner, dev ? 120 : 60);
+  },
+};
+app.post("/v1/capacity", costly, async (req) =>
+  quoting.run(true, async () => {
+    const i = input.parse(req.body),
+      s = await snapshot(i);
+    const r = await market(i);
+    const value =
+      coins.reduce(
+        (sum, c) => sum + (s.funds[c].enabled ? s.funds[c].free * r[c] : 0n),
+        0n,
+      ) / scale;
+    return {
+      indicative: await route(
+        s,
+        i,
+        async () => r,
+        paths(i.receiveAsset, s.ledger),
+        true,
+      ),
+      portfolioUSD:
+        String(value / scale) + "." + String(value % scale).padStart(7, "0"),
+    };
+  }),
+);
 app.post("/v1/quotes", costly, async (req) => {
-  const p = (await quote(req.body, false)) as Plan;
+  const p = (await quoting.run(true, () => quote(req.body, false))) as Plan;
   const hash = hex(build(p).hash());
   const outstanding =
     await sql`select id from payments where source=${p.intent.source} and status in ('pending','unknown')`;
@@ -406,28 +430,33 @@ app.post("/v1/submit", async (req) => {
     )
       return state;
   }
-  await fresh(row.plan);
-  const [pending] =
-    await sql`update payments set status='pending',next_check=${now() + pendingGraceSeconds},deferrals=0,envelope_digest=${fingerprint},attempts=attempts+1,attempted_at=${now()} where id=${row.id} and status=${row.status} and attempts=${row.attempts} and expires>${now() + 3} returning *`;
-  if (!pending) return view(await find(row.id));
-  try {
-    const response = await fetch(horizon + "/transactions", {
-      method: "POST",
-      redirect: "error",
-      body: new URLSearchParams({ tx: b.xdr }),
-      signal: AbortSignal.timeout(relayTimeoutMs),
-    });
-    if (!response.ok) console.warn("Relay HTTP status", response.status);
-    await response.body?.cancel();
-  } catch {
-    console.warn("Relay response unavailable");
-  }
-  try {
-    return await reconcile(pending);
-  } catch {
-    console.warn("Relay receipt deferred");
-    return view(await find(row.id));
-  }
+  return relay.run(async () => {
+    available(horizon);
+    await fresh(row.plan);
+    available(horizon);
+    const [pending] =
+      await sql`update payments set status='pending',next_check=${now() + pendingGraceSeconds},deferrals=0,envelope_digest=${fingerprint},attempts=attempts+1,attempted_at=${now()} where id=${row.id} and status=${row.status} and attempts=${row.attempts} and expires>${now() + 3} returning *`;
+    if (!pending) return view(await find(row.id));
+    try {
+      const response = await fetch(horizon + "/transactions", {
+        method: "POST",
+        redirect: "error",
+        body: new URLSearchParams({ tx: b.xdr }),
+        signal: AbortSignal.timeout(relayTimeoutMs),
+      });
+      throttle(horizon, response);
+      if (!response.ok) console.warn("Relay HTTP status", response.status);
+      await response.body?.cancel();
+    } catch {
+      console.warn("Relay response unavailable");
+    }
+    try {
+      return await reconcile(pending);
+    } catch {
+      console.warn("Relay receipt deferred");
+      return view(await find(row.id));
+    }
+  });
 });
 app.get("/v1/status/:hash", async (req, res) => {
   const { hash } = z
@@ -440,7 +469,9 @@ app.get("/v1/status/:hash", async (req, res) => {
     });
   return reconcile(row);
 });
-let running = false;
+await sql`create index if not exists payments_due on payments(next_check,expires,id) where status in ('pending','unknown') or (status='confirmed' and receipt ? 'error')`;
+let running = false,
+  cleanupAt = 0;
 export async function reconcileBatch() {
   if (running) return;
   running = true;
@@ -450,7 +481,10 @@ export async function reconcileBatch() {
       const [job] =
         await lock`select pg_try_advisory_xact_lock(78090311) as acquired`;
       if (!job.acquired) return [];
-      await lock`delete from payments where expires<${now() - 86400} and status not in ('pending','unknown')`;
+      if (now() >= cleanupAt) {
+        cleanupAt = now() + 60;
+        await lock`delete from payments where expires<${now() - 86400} and status not in ('pending','unknown')`;
+      }
       return await lock`with due as (
         select id from payments where next_check<=${now()} and
         (status in ('pending','unknown') or (status='confirmed' and receipt ? 'error'))
@@ -481,7 +515,7 @@ export async function reconcileBatch() {
 const worker = setInterval(
   () =>
     reconcileBatch().catch(() => console.error("Reconciliation unavailable")),
-  15000,
+  5000,
 );
 await app.listen({ port: Number(process.env.PORT || 8080), host: "0.0.0.0" });
 export async function shutdown() {
@@ -489,5 +523,6 @@ export async function shutdown() {
   clearInterval(worker);
   await app.close();
   await sql.end();
+  redis?.disconnect();
 }
 process.once("SIGTERM", shutdown);

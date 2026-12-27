@@ -1,3 +1,4 @@
+import { upstream, shared, Busy, Overloaded, quoting } from "./traffic.ts";
 import {
   asset,
   base,
@@ -22,17 +23,24 @@ import {
 import { Asset, LiquidityPoolAsset, Networks } from "@stellar/stellar-sdk";
 export const horizon = "https://horizon.stellar.org";
 async function read(url: string, missing = false) {
-  const res = await fetch(url, {
-    signal: AbortSignal.timeout(6500),
-    cache: "no-store",
-    redirect: "error",
-  });
-  if (missing && res.status === 404) return null;
-  check(res.ok, "Network data unavailable. Try again shortly.");
-  return (await res.json()) as any;
+  const load = () =>
+    upstream(url, async (res) => {
+      if (missing && res.status === 404) return null;
+      if (!res.ok) throw new Busy();
+      return (await res.json()) as any;
+    });
+  // Path sharing includes the ledger in its outer key.
+  return url.includes("/paths/") ? load() : shared("read:" + url, load);
 }
 export const query = (path: string, missing = false) =>
-  read(horizon + path, missing);
+  read(horizon + path, missing).catch(async (err) => {
+    // Discovery can fail over. Settlement and absence checks stay provider-specific.
+    if (!quoting.getStore() || err instanceof Overloaded) throw err;
+    if (path.startsWith("/ledgers?")) return backup(path);
+    if (!path.startsWith("/accounts/")) throw err;
+    await ledger(true);
+    return backup(path);
+  });
 const secondary = "https://horizon.stellar.lobstr.co";
 let checkedUntil = 0;
 async function backup(path: string) {
@@ -168,7 +176,11 @@ export function prices() {
         ),
       ]).then(([a, b]) => observe(references(a.data.rates, b.result))),
     };
-  return cached.value;
+  const current = cached;
+  current.value.catch(() => {
+    if (cached === current) cached = undefined;
+  });
+  return current.value;
 }
 import { fmt } from "@fuse/core";
 type Reserves = { input: bigint; output: bigint };
@@ -204,18 +216,26 @@ async function reserves(
     b = asset(d);
   const [x, y] = Asset.compare(a, b) < 0 ? [a, b] : [b, a];
   const id = new LiquidityPoolAsset(x, y, poolFee).toString().split(":")[1];
-  const response = await fetch(horizon + "/liquidity_pools/" + id, {
-    signal: AbortSignal.timeout(3500),
-    cache: "no-store",
-    redirect: "error",
-  });
-  if (response.status === 404) return null;
-  const height = Number(response.headers.get("latest-ledger"));
-  check(
-    response.ok && Number.isSafeInteger(height) && height >= minLedger,
-    "Pool data unavailable.",
+  const url = horizon + "/liquidity_pools/" + id;
+  const p = await shared(
+    "pool:" + minLedger + ":" + id,
+    () =>
+      upstream(
+        url,
+        async (response) => {
+          if (response.status === 404) return null;
+          const height = Number(response.headers.get("latest-ledger"));
+          check(
+            response.ok && Number.isSafeInteger(height) && height >= minLedger,
+            "Pool data unavailable.",
+          );
+          return (await response.json()) as any;
+        },
+        3500,
+      ),
+    true,
   );
-  const p = await response.json();
+  if (!p) return null;
   check(
     p.id === id &&
       p.type === "constant_product" &&
@@ -257,10 +277,20 @@ export function paths(d: Coin, minLedger = 0): Lookup {
       params.set(prefix + "_asset_issuer", issuers[a]);
     }
     const endpoint = "/paths/strict-" + kind + "?" + params;
-    const data = await query(endpoint).catch(async () => {
-      await ledger(true);
-      return backup(endpoint);
-    });
+    const data = await shared(
+      "path:" + minLedger + ":" + endpoint,
+      async () => {
+        const result = await query(endpoint).catch(async (err) => {
+          if (err instanceof Overloaded) throw err;
+          const copy = await ledger(true);
+          if (copy.ledger < minLedger) throw new Busy();
+          return backup(endpoint);
+        });
+        if (!Array.isArray(result?._embedded?.records)) throw new Busy();
+        return result;
+      },
+      true,
+    );
     const routes: Route[] = [];
     for (const v of data._embedded.records) {
       const match = (s: string, x: Coin) =>

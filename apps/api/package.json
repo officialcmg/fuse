@@ -7,11 +7,11 @@
     "dev": "tsx watch main.ts"
   },
   "dependencies": {
+    "@fastify/cors": "^11",
     "@fuse/core": "workspace:*",
     "@stellar/stellar-sdk": "17.4.0",
-    "@fastify/cors": "^11",
-    "@fastify/rate-limit": "^10",
     "fastify": "^5",
+    "ioredis": "^5.11.1",
     "postgres": "^3",
     "tsx": "^4",
     "zod": "^4"

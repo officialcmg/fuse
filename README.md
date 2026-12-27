@@ -45,3 +45,11 @@ If Horizon omits a direct market, Fuse can calculate a direct quote from the pin
 Run the compiled web application on localhost port 18578 and use `node --import tsx tests/wallets.mjs` with CHROME configured for offline adapter checks. Requests are intercepted and every test key is disposable. Set up optional server integration credentials by storing only the SHA-256 hex digest of a random 32-byte bearer key in developers.key_digest. Disable the row to revoke it. Public endpoints still work anonymously with IP limits.
 
 Stellar Horizon handles account reads and relay. The secondary LOBSTR Horizon provider is used for anonymous path fallback and to corroborate expiry. A provider outage can delay reconciliation. Neither service receives secret keys. The API logs route templates, status and duration. Inspect failed requests and pending age in Railway. The background reconciliation loop takes a PostgreSQL advisory lock. The Docker context includes only API and core sources and package manifests.
+
+### Concurrent traffic
+
+Run `node --import tsx tests/load.mjs` with the disposable PostgreSQL fixture above. This uses synthetic accounts and intercepts external requests. For Redis coverage start a disposable Redis 7 container on 127.0.0.1 port 18586 and set `TEST_REDIS=1`. Use an empty database 14 for each run.
+
+One API process allows 24 concurrent discovery reads, 20 other reads and 16 relay workflows. Excess work waits in bounded queues. HTTP 429 indicates a client limit and 503 indicates temporary unavailability. Observe Retry-After. Check submission status by hash before retrying. Provider quotas can bind before these concurrency limits. Track request timings, 429 and 503 counts, provider throttling and overdue payments.
+
+To enable shared limits and public market caching on Railway, add Redis in the production project and set the API's REDIS_URL to the private reference `${{Redis.REDIS_URL}}`. Redeploy the API. Verify expiring fuse:rate:* and fuse:market:* keys after a swap quote. Remove the variable and redeploy to revert. Without Redis or during connection failure, counters and cache operate locally. Each process has independent queues, cooldowns and in-flight deduplication. Reassess aggregate upstream capacity before adding replicas. PostgreSQL remains authoritative for payment state.

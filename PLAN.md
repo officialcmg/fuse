@@ -24,7 +24,7 @@ Default to one ordinary payment for checkouts, deposits and unknown integrations
 
 ## Services
 
-TypeScript and pnpm workspace. Vercel serves Next.js from apps/web at fuse.chrismg.dev with the landing page at /, payment app at /app and guide at /docs. Legacy payment links redirect to /app with their original query parameters. Railway production hosts Fastify from apps/api at api.fuse.chrismg.dev with private PostgreSQL for intents, idempotency, developer access and job locks. Build shared packages from the workspace root. No persistent staging, Redis or separate worker. Use disposable CI networks.
+TypeScript and pnpm workspace. Vercel serves Next.js from apps/web at fuse.chrismg.dev with the landing page at /, payment app at /app and guide at /docs. Legacy payment links redirect to /app with their original query parameters. Railway production hosts Fastify from apps/api at api.fuse.chrismg.dev with private PostgreSQL for intents, idempotency, developer access and job locks. Build shared packages from the workspace root. One production API replica. Redis is optional and disabled by default. No persistent staging or separate worker. Use disposable CI networks.
 
 OpenAPI v1 covers assets, balances, capacity, quotes, unsigned builds, optional verification and submission, and status by hash. Clients may submit directly. A server verifier cannot replace independent local checks. Add a thin SDK later.
 
@@ -69,3 +69,10 @@ OpenAPI v1 covers assets, balances, capacity, quotes, unsigned builds, optional 
 - [x] Round the slippage allowance down, enumerate actual operation fees, and try strict receive for the full demand and small residuals. Capacity remains indicative.
 - [x] Lease due reconciliation jobs in batches with bounded concurrency and backoff. Persist confirmed inclusion before fetching operation details. Report incomplete receipts explicitly and retry enrichment.
 - [x] Keep unresolved hashes per source wallet. Replay only the original in-memory envelope after interrupted delivery. Reload recovers the hash alone. Missing status leaves the affected payment unresolved. Browser fixtures cover interrupted requests, delayed details, wallet changes and recovery after reload.
+
+## Concurrent clients
+
+- [x] Bound concurrent discovery, validation and relay work separately. Share identical discovery reads in flight and cache public liquidity by ledger for 1.5 seconds. Recheck live state on build and relay.
+- [x] Combine per-wallet and per-client discovery limits, return retry delays and respect upstream throttling. Keep independent transaction absence checks.
+- [x] Exercise cold and varied quotes, a shared IP, simulated payments and optional Redis in isolated tests. See README for activation.
+- [ ] Establish sustained throughput against a provider with a confirmed quota before advertising a production capacity figure.

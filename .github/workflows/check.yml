@@ -7,6 +7,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 18586:6379
       postgres:
         image: postgres:17-alpine
         env:
@@ -23,6 +27,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm check && pnpm test && pnpm verify
       - run: pnpm exec tsx tests/api.ts
+      - run: TEST_REDIS=1 node --import tsx tests/load.mjs
       - run: pnpm build
       - name: Exercise browser payment recovery with simulated wallets
         run: |
