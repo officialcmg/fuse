@@ -9,6 +9,7 @@ import {
   Transaction,
 } from "@stellar/stellar-sdk";
 import {
+  hex,
   issuers,
   asset,
   input,
@@ -28,6 +29,13 @@ const root = Keypair.fromRawEd25519Seed(hash(Buffer.from(net)));
 // Horizon can answer ledger queries before account ingestion is ready.
 for (let attempt = 0; ; attempt++) {
   try {
+    // Quickstart changes the root sequence during its upgrades and Friendbot setup.
+    const state = await (await fetch(url)).json();
+    if (!(
+      state.history_latest_ledger >= 25 &&
+      state.core_latest_ledger - state.history_latest_ledger <= 2
+    ))
+      throw Error("Waiting for ledger synchronization");
     await server.loadAccount(root.publicKey());
     break;
   } catch (error) {
@@ -41,9 +49,47 @@ issuers.EURC = b.publicKey();
 const usd = asset("USDC"),
   eur = asset("EURC");
 const load = (k: Keypair) => server.loadAccount(k.publicKey());
+async function submit(t: Transaction) {
+  const hash = hex(t.hash());
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      await server.submitTransaction(t);
+      return;
+    } catch (e: any) {
+      const status = e.response?.status;
+      if (status === 400 && e.response.data.extras?.result_codes)
+        throw {
+          response: {
+            data: {
+              extras: { result_codes: e.response.data.extras.result_codes },
+            },
+          },
+        };
+      if (
+        ![502, 503, 504].includes(status) &&
+        !["ETIMEDOUT", "ECONNRESET"].includes(e.code)
+      )
+        throw Error("Unexpected Horizon response " + status);
+      for (let n = 0; n < 6; n++) {
+        const res = await fetch(url + "/transactions/" + hash);
+        if (res.ok) {
+          const record = await res.json();
+          assert.equal(record.hash, hash);
+          assert(record.successful);
+          return;
+        }
+        if (res.status !== 404)
+          throw Error("Cannot establish transaction state");
+        await new Promise((resolve) => setTimeout(resolve, 1200));
+      }
+      if (now() >= Number(t.timeBounds?.maxTime) - 3) break;
+    }
+  }
+  throw Error("Standalone transaction unresolved " + hash);
+}
 async function send(t: Transaction, ...keys: Keypair[]) {
   t.sign(...keys);
-  await server.submitTransaction(t);
+  await submit(t);
 }
 async function tx(
   k: Keypair,
@@ -55,7 +101,7 @@ async function tx(
     fee: "100",
   });
   ops.forEach((op) => builder.addOperation(op));
-  await send(builder.setTimeout(60).build(), k, ...keys);
+  await send(builder.setTimeout(150).build(), k, ...keys);
 }
 await tx(
   root,
@@ -98,7 +144,7 @@ for (const owner of [p, r]) {
     );
     t.sign(owner);
   }
-  await server.submitTransaction(
+  await submit(
     verifySetup(
       t.toXDR(),
       details,
@@ -139,11 +185,11 @@ for (const kind of ["rollback", "single", "direct"]) {
   t.sign(p);
   verify(t.toXDR(), plan, i, true, net);
   if (kind === "rollback") {
-    await assert.rejects(server.submitTransaction(t), (e: any) =>
+    await assert.rejects(submit(t), (e: any) =>
       e.response.data.extras.result_codes.operations.includes("op_no_trust"),
     );
     assert.equal((await funds(p)).EURC.free, 121000000n);
-  } else await server.submitTransaction(t);
+  } else await submit(t);
   assert.equal(
     (await funds(r)).USDC.free,
     kind === "rollback" ? 0n : kind === "single" ? 200000000n : 400000000n,
