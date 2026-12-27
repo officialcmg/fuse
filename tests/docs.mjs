@@ -44,6 +44,33 @@ try {
     if (anchor) assert(visited.get(path).includes(anchor), link);
   }
   await page.goto(site + "/docs", { waitUntil: "networkidle" });
+  await page.goto(site + "/docs/quotes");
+  const mode = page
+    .getByRole("row")
+    .filter({ has: page.getByRole("cell", { name: "mode", exact: true }) });
+  assert.deepEqual(await mode.locator("code").allTextContents(), [
+    "mode",
+    "single",
+    "direct",
+  ]);
+  await mode.getByRole("link", { name: "Compare delivery modes" }).click();
+  await page.waitForURL(site + "/docs/quotes#modes");
+  assert.equal(
+    await page.locator("h2:target").textContent(),
+    "Single or direct delivery",
+  );
+  const memo = page
+    .getByRole("row")
+    .filter({ has: page.getByRole("cell", { name: "memoType", exact: true }) });
+  assert.deepEqual(await memo.locator("code").allTextContents(), [
+    "memoType",
+    "text",
+    "id",
+    "memo",
+    '"0"',
+  ]);
+  await memo.getByRole("link", { name: "See memo examples" }).click();
+  await page.waitForURL(site + "/docs/quotes#memos");
   await page.getByRole("button", { name: "Open navigation" }).click();
   await page.getByRole("dialog").getByText("Quickstart").click();
   await page.waitForURL(site + "/docs/quickstart", {

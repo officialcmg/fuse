@@ -380,7 +380,7 @@ if (check.hash !== hash) throw new Error("Verification failed");`}
           {coins.map((c) => (
             <div className={s.issuer} key={c}>
               <Token coin={c} />
-              <b>{c}</b>
+              <code>{c}</code>
               {issuers[c] && (
                 <CopyButton value={issuers[c]} label={c + " issuer"} />
               )}
@@ -397,9 +397,10 @@ if (check.hash !== hash) throw new Error("Verification failed");`}
         <>
           <RouteName value="GET /balances/{source}" />
           <p>
-            Use the sender’s G address. The endpoint checks that the master key
-            can sign. It returns the ledger number, the base reserve in XLM and
-            one entry per supported asset.
+            Use the sender’s <code>G</code> address. The endpoint checks that
+            the master key can sign. It returns the ledger number, the base
+            reserve in XLM and one entry per supported asset in{" "}
+            <code>balances</code>.
           </p>
           <Code
             js={
@@ -410,25 +411,28 @@ if (check.hash !== hash) throw new Error("Verification failed");`}
             head={["Field", "Meaning"]}
             rows={[
               [
-                "enabled",
-                "The asset is native or the account has an authorized trustline.",
+                <code>enabled</code>,
+                <>
+                  <code>true</code> for the native asset or an authorized
+                  trustline. Otherwise <code>false</code>.
+                </>,
               ],
               [
-                "available",
+                <code>available</code>,
                 "Balance after selling liabilities and the account’s XLM reserve, before network fees and user protections.",
               ],
               [
-                "room",
+                <code>room</code>,
                 "How much more the account can receive after buying liabilities. For issued assets this depends on the trustline limit.",
               ],
             ]}
           />
           <p>
-            The recipient needs room for the entire payment. In single mode, the
-            sender also needs room for the amount converted into the output
-            asset. If a line is missing, ask the owner to add it in their
-            wallet, then refresh balances and requote. Alternatively, agree on
-            another asset.
+            The recipient needs room for the entire payment. In{" "}
+            <code>single</code> mode, the sender also needs room for the amount
+            converted into the output asset. If a line is missing, ask the owner
+            to add it in their wallet, then refresh balances and requote.
+            Alternatively, agree on another asset.
           </p>
         </>,
       ),
@@ -440,8 +444,10 @@ if (check.hash !== hash) throw new Error("Verification failed");`}
           <p>
             Request a separate transaction only after the owner agrees. Set{" "}
             <code>payer</code> to the owner for self-funded setup. For
-            sponsorship, use the sponsor’s G address. Both parties must sign
-            when the addresses differ.
+            sponsorship, use the sponsor’s <code>G</code> address. Set{" "}
+            <code>coin</code> to <code>USDC</code>, <code>EURC</code> or{" "}
+            <code>PYUSD</code>. Both parties must sign when the addresses
+            differ.
           </p>
           <Code
             js={`const setupIntent = {
@@ -453,10 +459,11 @@ const setup = await api("/setup", setupIntent);
 const { details, reserve, signers, xdr } = setup;`}
           />
           <p>
-            Display the issuer, maximum trust limit (922337203685.4775807),
-            reserve in XLM and fees. The payer commits one base reserve until
-            the line is removed or sponsorship changes. The fee is separate.
-            Self-funded setup has one operation. Sponsored setup has three.
+            Display the issuer, maximum trust limit (
+            <code>922337203685.4775807</code>), reserve in XLM and fees. The
+            payer commits one base reserve until the line is removed or
+            sponsorship changes. The fee is separate. Self-funded setup has one
+            operation. Sponsored setup has three.
           </p>
           <Note warn>
             Decode the setup separately. Permit only the exact positive
@@ -520,17 +527,34 @@ const { details, reserve, signers, xdr } = setup;`}
             head={["Required", "Accepted value"]}
             rows={[
               [
-                "source",
-                "A funded G address whose master key can authorize the payment alone.",
+                <code>source</code>,
+                <>
+                  A funded <code>G</code> address whose master key can authorize
+                  the payment alone.
+                </>,
               ],
               [
-                "destination",
-                "A different funded G address or multiplexed M address. Fuse excludes its supported issuer accounts.",
+                <code>destination</code>,
+                <>
+                  A different funded <code>G</code> address or multiplexed{" "}
+                  <code>M</code> address. Fuse excludes its supported issuer
+                  accounts.
+                </>,
               ],
-              ["receiveAsset", "USDC, XLM, EURC or PYUSD."],
               [
-                "receiveAmount",
-                "A positive decimal string with up to seven fractional digits. Use “20.5”, without commas or scientific notation.",
+                <code>receiveAsset</code>,
+                <>
+                  <code>USDC</code>, <code>XLM</code>, <code>EURC</code> or{" "}
+                  <code>PYUSD</code>.
+                </>,
+              ],
+              [
+                <code>receiveAmount</code>,
+                <>
+                  A positive decimal string with up to seven fractional digits,
+                  such as <code>"20.5"</code>. Omit commas and scientific
+                  notation.
+                </>,
               ],
             ]}
           />
@@ -538,28 +562,50 @@ const { details, reserve, signers, xdr } = setup;`}
             head={["Optional", "Effect and default"]}
             rows={[
               [
-                "mode",
-                "single by default. Set direct only for compatible recipients.",
+                <code>mode</code>,
+                <>
+                  <code>single</code> by default. Use <code>direct</code> only
+                  if the recipient can reconcile multiple credits.{" "}
+                  <a href="#modes">Compare delivery modes</a>.
+                </>,
               ],
               [
-                "protect",
-                "Minimum spendable amount to leave per asset, above reserves. Defaults to an empty object.",
+                <code>protect</code>,
+                <>
+                  Minimum to keep above reserves, such as{" "}
+                  <code>{'{"XLM":"2"}'}</code>. Defaults to <code>{"{}"}</code>.
+                </>,
               ],
               [
-                "exclude",
-                "Array of up to four assets to omit as funding sources. Defaults to none. XLM fees still apply.",
+                <code>exclude</code>,
+                <>
+                  Omit up to four funding assets, such as <code>["PYUSD"]</code>
+                  . Defaults to <code>[]</code>. XLM fees still apply.
+                </>,
               ],
               [
-                "maxSlippageBps",
-                "Integer from 0 to 100. Default 75. A value of 50 allows at most 0.5% above each conversion estimate.",
+                <code>maxSlippageBps</code>,
+                <>
+                  Integer from <code>0</code> to <code>100</code>. Defaults to{" "}
+                  <code>75</code>. Set <code>50</code> to allow at most 0.5%
+                  above each conversion estimate.
+                </>,
               ],
               [
-                "memo",
-                "Defaults to an empty string. Text is limited to 28 UTF-8 bytes. Avoid control characters.",
+                <code>memo</code>,
+                <>
+                  Defaults to <code>""</code>. Text is limited to 28 UTF-8
+                  bytes. Avoid control characters.
+                </>,
               ],
               [
-                "memoType",
-                "Defaults to text. For id, send memo as an unsigned 64-bit decimal string without leading zeros, except 0.",
+                <code>memoType</code>,
+                <>
+                  Defaults to <code>text</code>. For <code>id</code>, send{" "}
+                  <code>memo</code> as an unsigned 64-bit decimal string without
+                  leading zeros, except <code>"0"</code>.{" "}
+                  <a href="#memos">See memo examples</a>.
+                </>,
               ],
             ]}
           />
@@ -582,8 +628,8 @@ const { details, reserve, signers, xdr } = setup;`}
           <Table
             head={["Input", "Estimate", "Maximum", "USDC out"]}
             rows={[
-              ["USDC", "8", "8", "8"],
-              ["XLM", "60", "60.30", "12"],
+              [<code>USDC</code>, "8", "8", "8"],
+              [<code>XLM</code>, "60", "60.30", "12"],
             ]}
           />
           <p>
@@ -592,7 +638,9 @@ const { details, reserve, signers, xdr } = setup;`}
             The example uses hypothetical prices.
           </p>
           <details>
-            <summary>Example plan.legs</summary>
+            <summary>
+              Example <code>plan.legs</code>
+            </summary>
             <Code
               data={[
                 {
@@ -625,20 +673,25 @@ const { details, reserve, signers, xdr } = setup;`}
             head={["Plan field", "How to use it"]}
             rows={[
               [
-                "intent",
+                <code>intent</code>,
                 "Compare the normalized request, including defaults, with the original input.",
               ],
               [
-                "fee",
+                <code>fee</code>,
                 "Maximum total fee in stroops as a string. 10,000,000 stroops equal 1 XLM.",
               ],
-              ["ledger", "Ledger sequence used to prepare the quote."],
               [
-                "sequence",
+                <code>ledger</code>,
+                "Ledger sequence used to prepare the quote.",
+              ],
+              [
+                <code>sequence</code>,
                 "Sender’s account sequence before the transaction. The transaction uses the next number.",
               ],
               [
-                "quoted, expires",
+                <>
+                  <code>quoted</code>, <code>expires</code>
+                </>,
                 "Unix seconds. Quotes last 75 seconds. Leave time for wallet approval and fresh checks.",
               ],
             ]}
@@ -650,14 +703,14 @@ const { details, reserve, signers, xdr } = setup;`}
         "Single or direct delivery",
         <>
           <p>
-            <b>Single</b> converts funds back to the sender first, then delivers
-            one payment. Prefer this mode for invoices. The sender must be able
-            to hold the output asset.
+            <code>single</code> converts funds back to the sender first, then
+            delivers one payment. Prefer this mode for invoices. The sender must
+            be able to hold the output asset.
           </p>
           <p>
-            <b>Direct</b> delivers each leg to the recipient. One transaction
-            hash can represent several credits. Choose this only when the
-            recipient can sum all of them. Both modes are atomic.
+            <code>direct</code> delivers each leg to the recipient. One
+            transaction hash can represent several credits. Choose this only
+            when the recipient can sum all of them. Both modes are atomic.
           </p>
           <p>
             Fuse uses Stellar’s{" "}
@@ -668,6 +721,35 @@ const { details, reserve, signers, xdr } = setup;`}
             quote cannot reserve liquidity, and a bounded search can miss a
             route.
           </p>
+        </>,
+      ),
+      block(
+        "memos",
+        "Exchange deposit memos",
+        <>
+          <p>
+            Some exchanges share one Stellar address across customers. The
+            address routes funds to the exchange. The memo tells the exchange
+            which customer to credit. Use the exact type and value from the
+            deposit screen.
+          </p>
+          <p>
+            For a numeric memo ID, send a string even when the ID looks like a
+            small number.
+          </p>
+          <Code data={{ memoType: "id", memo: "482913" }} />
+          <p>
+            For a text memo, preserve every character, including leading zeros.
+            These examples show only the memo fields.
+          </p>
+          <Code data={{ memoType: "text", memo: "00482913" }} />
+          <Note warn>
+            One memo applies to the entire transaction. It is public. Never
+            include private information. A successful payment with the wrong
+            memo may need exchange support. A multiplexed <code>M</code> address
+            embeds an ID. Preserve the full address and follow the recipient’s
+            instructions for any separate memo.
+          </Note>
         </>,
       ),
       block(
@@ -826,8 +908,9 @@ if (
           <RouteName value="POST /verify" />
           <p>
             As an additional check, ask Fuse to verify the envelope. Set{" "}
-            <code>signed</code> to false for an unsigned envelope. Verification
-            does not submit the payment.
+            <code>signed</code> to <code>false</code> for an unsigned envelope
+            or <code>true</code> for a signed one. Verification does not submit
+            the payment.
           </p>
           <Code
             js={`const verified = await api("/verify", {
@@ -875,7 +958,7 @@ if (result.hash !== hash) throw new Error("Check original hash");`}
           <p>
             Any interruption after saving the record requires a{" "}
             <a href="/docs/recovery">status check</a>. An HTTP success can still
-            contain a pending or failed payment.
+            return <code>pending</code> or <code>failed</code>.
           </p>
         </>,
       ),
@@ -916,30 +999,36 @@ if (result.hash !== hash) throw new Error("Check original hash");`}
         <>
           <p>
             The response includes <code>hash</code>, <code>status</code>,{" "}
-            <code>expires</code> and a nullable <code>receipt</code>. Only show
-            “Paid” for <code>confirmed</code>.
+            <code>expires</code> and <code>receipt</code>, which can be{" "}
+            <code>null</code>. Only show “Paid” for <code>confirmed</code>.
           </p>
           <Table
             head={["Receipt field", "Meaning"]}
             rows={[
               [
-                "ledger, closed",
+                <>
+                  <code>ledger</code>, <code>closed</code>
+                </>,
                 "Ledger number and close timestamp for an included transaction.",
               ],
               [
-                "fee",
+                <code>fee</code>,
                 "Actual fee charged in stroops. Account for this separately from funding debits.",
               ],
               [
-                "debits",
+                <code>debits</code>,
                 "Per-asset amount spent, alongside the original estimate and cap.",
               ],
               [
-                "operations",
-                "Individual credits and debits with IDs and destinations. In single mode conversions to the sender are internal.",
+                <code>operations</code>,
+                <>
+                  Individual credits and debits with IDs and destinations. In{" "}
+                  <code>single</code> mode conversions to the sender are
+                  internal.
+                </>,
               ],
               [
-                "error",
+                <code>error</code>,
                 "Settlement succeeded but receipt details are incomplete. Fetch status again without resubmitting.",
               ],
             ]}
@@ -953,8 +1042,8 @@ if (state.status === "confirmed") {
           />
           <p>
             Use your own order reference and the hash to prevent duplicate
-            fulfillment. In direct mode, reconcile all recipient credits before
-            marking an invoice paid.
+            fulfillment. In <code>direct</code> mode, reconcile all recipient
+            credits before marking an invoice paid.
           </p>
         </>,
       ),
@@ -977,31 +1066,31 @@ if (state.status === "confirmed") {
             head={["Status", "Next action"]}
             rows={[
               [
-                "quoted",
+                <code>quoted</code>,
                 "A plan exists. If this was just a quote, build it before signing.",
               ],
               [
-                "built",
+                <code>built</code>,
                 "Fuse built the envelope. After an interrupted submit, check the original hash and retry only the same signed envelope while valid.",
               ],
               [
-                "pending",
+                <code>pending</code>,
                 "Relay is in progress or waiting for inclusion. Poll by hash. Do not resubmit.",
               ],
               [
-                "unknown",
+                <code>unknown</code>,
                 "Inclusion is unresolved. Keep checking. An identical retry may be possible while valid.",
               ],
               [
-                "confirmed",
+                <code>confirmed</code>,
                 "Payment succeeded. A receipt error means details are still loading. Never pay again for this order.",
               ],
               [
-                "failed",
+                <code>failed</code>,
                 "The transaction was included but its operations failed. Check the fee and reason before requesting a new quote and approval.",
               ],
               [
-                "expired",
+                <code>expired</code>,
                 "Fuse found no inclusion after expiry. If payment is still needed, start a fresh quote and get new approval.",
               ],
             ]}
@@ -1020,7 +1109,9 @@ if (state.status === "confirmed") {
           <p>
             Use this only after an interrupted submission, with the same quote
             ID and byte-for-byte identical signed XDR still in memory. Check
-            status immediately beforehand. For an unknown payment, Fuse limits
+            status immediately beforehand. Set <code>retry</code> to{" "}
+            <code>true</code> only for a deliberate retry. It defaults to{" "}
+            <code>false</code>. For an <code>unknown</code> payment, Fuse limits
             relay attempts to three total and requires at least ten seconds
             between them.
           </p>
@@ -1157,28 +1248,28 @@ const response = await fetch("${base}/assets", {
             head={["HTTP", "What to do"]}
             rows={[
               [
-                "400",
+                <code>400</code>,
                 "Check required fields, JSON types, memo and addresses. Remove extra request fields.",
               ],
-              ["401", "Check the developer key on your server."],
+              [<code>401</code>, "Check the developer key on your server."],
               [
-                "404",
+                <code>404</code>,
                 "For a missing status record, reconcile by hash independently.",
               ],
               [
-                "409",
+                <code>409</code>,
                 "Another payment may be in flight. Check the previous hash for this source.",
               ],
               [
-                "422",
+                <code>422</code>,
                 "The request failed a payment check. Read the reason and fix the underlying issue before continuing.",
               ],
               [
-                "429",
+                <code>429</code>,
                 "Wait for Retry-After seconds. Slow down concurrent requests.",
               ],
               [
-                "503",
+                <code>503</code>,
                 "The service or an upstream provider is unavailable. Respect Retry-After and reconcile uncertain submissions.",
               ],
             ]}

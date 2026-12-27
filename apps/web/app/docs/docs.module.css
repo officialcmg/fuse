@@ -229,6 +229,7 @@
 }
 .body p a,
 .body li a,
+.body td a,
 .note a,
 .warning a {
   display: inline;
@@ -447,7 +448,7 @@
   font-size: 15px;
   gap: 6px 10px;
 }
-.issuer code {
+.issuer code:last-child {
   width: 100%;
 }
 .table {
