@@ -4,9 +4,15 @@ Pay a Stellar address from multiple balances in one atomic transaction. The reci
 
 [Website](https://fuse.chrismg.dev) · [App](https://fuse.chrismg.dev/app) · [Developer guide](https://fuse.chrismg.dev/docs) · [OpenAPI](https://api.fuse.chrismg.dev/openapi.json) · [Release checklist](PLAN.md)
 
+## Try a quote without a wallet
+
+Open [Try demo](https://fuse.chrismg.dev/app/demo) from the Send screen. Compare 5 USDC with 20 USDC, then edit any balance or change the recipient asset. The demo uses the production router and live Stellar market data. Rates and route availability change.
+
+`POST /v1/demo` accepts simulated spendable balances after reserves. Both simulated accounts have all assets enabled. It returns an indicative breakdown with no payment ID, XDR or submission step. The demo accepts up to six digits before the decimal point and seven after it, with 24 requests per minute per IP.
+
 ## Run locally
 
-Use Node 22 or 24, pnpm 10.18.1 and Docker. Run these commands in the repository root. Local development reads public Stellar mainnet data and can relay real signed transactions. Use only the isolated tests below for simulated payments.
+Use Node 22 or 24, pnpm 10.18.1 and Docker. Run these commands in the repository root. Local development reads public Stellar mainnet data and can relay real signed transactions. Use the demo for read-only previews and the isolated tests below for simulated payments.
 
 ```sh
 pnpm install --frozen-lockfile

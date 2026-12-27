@@ -37,6 +37,7 @@ OpenAPI v1 covers assets, balances, capacity, quotes, unsigned builds, optional 
 - [x] Verify sequential execution against Stellar Core. Standard RPC simulateTransaction cannot simulate a classic multi-operation payment.
 - [x] Use Z3 for exact settlement, caps, rounding, reserves and intermediate capacity. Model retry safety in TLA+. Connect models to actual planner and XDR tests with property testing and counterexample fixtures.
 - [x] Build API, independent verifier and app. Exercise sender setup, sponsored recipient consent, signature rejection, forbidden operations, sequence races and duplicate requests.
+- [x] Offer a wallet-free preview on `/app/demo` with editable simulated balances and live routing, isolated from build and relay.
 - [x] Test simulated Varial, xBull, Rabet, HOT, Hana and LOBSTR extension approvals through the production browser bundle. Exercise rejection, wrong network, guided wallet-native setup and actual versus estimated debits.
 - [x] Verify Hana 5.17.0.0, HOT Wallet 1.0.142, MetaMask 13.61.1.0 (pending requests opened manually), Rabet 1.8.0, Varial 5.55.0 and xBull 1.40.0 offline with disposable signers, both delivery modes and rejection. See the README for reproducible checks.
 - [x] Check Varial onboarding and LOBSTR mobile pairing through the published extensions, including access cancellation.

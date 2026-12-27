@@ -42,6 +42,12 @@ const plan = z.object({
   ledger: num,
   quoted: num,
 });
+const demoAmount = z.string().regex(/^(0|[1-9]\d{0,5})(\.\d{1,7})?$/);
+export const demoInput = z.strictObject({
+  balances: z.record(coin, demoAmount),
+  receiveAsset: coin,
+  receiveAmount: demoAmount.refine((v) => /[1-9]/.test(v)),
+});
 const status = tx.extend({
   status: z.enum([
     "quoted",
@@ -146,6 +152,18 @@ export const openapi = {
       "Estimated payable amount and available portfolio",
       z.object({ indicative: str, portfolioUSD: str }),
       input,
+    ),
+    "/v1/demo": endpoint(
+      "Preview live routes with simulated spendable balances. Cannot be built or submitted.",
+      plan
+        .pick({ legs: true, ledger: true, quoted: true, expires: true })
+        .extend({
+          simulation: z.literal(true),
+          feeXLM: str,
+          receiveAsset: coin,
+          receiveAmount: str,
+        }),
+      demoInput,
     ),
     "/v1/quotes": endpoint(
       "Payment plan",

@@ -17,6 +17,7 @@ try {
       ),
     );
   }
+  assert.equal(await page.getByRole("link", { name: "Try demo" }).count(), 0);
   const slider = page.getByRole("slider");
   await slider.press("ArrowRight");
   assert.equal(await slider.inputValue(), "21");
@@ -49,6 +50,81 @@ try {
       ),
     );
   }
+  const calls = [];
+  let release;
+  const delayed = new Promise((r) => {
+    release = r;
+  });
+  await page.route("**/v1/**", async (route) => {
+    const req = route.request();
+    const path = new URL(req.url()).pathname;
+    calls.push(path);
+    if (path !== "/v1/demo") return route.abort();
+    const { balances, receiveAsset, receiveAmount, ...unexpected } =
+      req.postDataJSON();
+    assert.deepEqual(unexpected, {});
+    assert.equal(balances.XLM, "50");
+    if (receiveAmount === "15") await delayed;
+    const headers = { "access-control-allow-origin": "*" };
+    if (receiveAmount === "99")
+      return route.fulfill({
+        status: 422,
+        headers,
+        json: { error: "No safe route." },
+      });
+    return route.fulfill({
+      headers,
+      json: {
+        simulation: true,
+        receiveAsset,
+        receiveAmount,
+        ledger: 42,
+        feeXLM: "0.0001",
+        expires: Math.floor(Date.now() / 1000) + 75,
+        legs: [
+          {
+            coin: receiveAsset,
+            estimate: receiveAmount,
+            cap: receiveAmount,
+            output: receiveAmount,
+            path: [],
+          },
+        ],
+      },
+    });
+  });
+  await page.getByRole("link", { name: "Try demo" }).click();
+  const total = page.locator(".demo-total strong");
+  await total.waitFor();
+  assert.equal(await total.innerText(), "20 USDC");
+  assert.equal(await page.getByText(/Sign and send|Connect wallet/).count(), 0);
+  assert(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  );
+  const started = page.waitForRequest((r) => r.url().endsWith("/v1/demo"));
+  await page.getByRole("button", { name: "15", exact: true }).click();
+  await started;
+  await page.getByRole("button", { name: "5", exact: true }).click();
+  await total.waitFor();
+  const slow = page.waitForResponse((r) => r.url().endsWith("/v1/demo"));
+  release();
+  await (await slow).finished();
+  await page.waitForLoadState("networkidle");
+  assert.equal(await total.innerText(), "5 USDC");
+  await page.getByLabel("USDC balance").fill("6");
+  assert.equal(await total.count(), 0);
+  await page.getByLabel("Recipient receives").fill("99");
+  await page.getByText("Preview route").click();
+  await page.getByText("No safe route.").waitFor();
+  await page.getByRole("button", { name: "Reset" }).click();
+  await total.waitFor();
+  assert.equal(await page.getByLabel("USDC balance").inputValue(), "8");
+  assert.deepEqual([...new Set(calls)], ["/v1/demo"]);
+  await page.getByText("Back to app").click();
+  await page.waitForURL(site + "/app");
+  await page.unroute("**/v1/**");
   await page.getByText("Add memo").click();
   await page.getByPlaceholder("Enter memo").fill("Invoice");
   await page.getByLabel("Payment settings").click();

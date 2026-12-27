@@ -46,6 +46,7 @@ import {
   query,
   snapshot,
 } from "./network.ts";
+import { preview } from "./demo.ts";
 import { openapi, setupVerification } from "./schema.ts";
 
 const sql = postgres(process.env.DATABASE_URL!, {
@@ -216,6 +217,10 @@ const costly = {
     await limit("discovery:" + owner, dev ? 120 : 60);
   },
 };
+app.post("/v1/demo", async (req) => {
+  await limit("demo:" + req.ip, 24);
+  return discover(() => preview(req.body));
+});
 app.post("/v1/capacity", costly, async (req) =>
   discover(async () => {
     const i = input.parse(req.body),

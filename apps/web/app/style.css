@@ -630,3 +630,33 @@ pre {
   background: #f7f7ff;
   border-color: #c9c6f9;
 }
+
+.demo-entry {
+  margin: 0;
+  gap: 12px;
+}
+.demo-entry a {
+  color: var(--blue);
+  gap: 3px;
+  font-size: 14px;
+}
+.demo-entry a:hover {
+  text-decoration: underline;
+}
+@media (max-width: 390px) {
+  .demo-entry {
+    gap: 7px;
+  }
+  .demo-entry a {
+    font-size: 12px;
+  }
+  .demo-entry a svg {
+    display: none;
+  }
+  .demo-entry .icon {
+    padding: 7px;
+  }
+  .head:has(.demo-entry) h1 {
+    font-size: 20px;
+  }
+}

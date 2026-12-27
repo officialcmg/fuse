@@ -36,26 +36,7 @@ import {
 import { connect, sign, names, type Connected } from "../wallet";
 import { Logo, Token, Flow } from "../ui";
 
-const host = process.env.NEXT_PUBLIC_API_URL || "https://api.fuse.chrismg.dev";
-async function api(path: string, data?: unknown) {
-  const res = await fetch(host + "/v1/" + path, {
-    signal: AbortSignal.timeout(24000),
-    ...(data
-      ? {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(data),
-        }
-      : {}),
-  });
-  if (res.status === 404 && path.startsWith("status/"))
-    throw Error(
-      "Fuse has no record of this hash. Check the transaction on Stellar before taking further action.",
-    );
-  const value = await res.json();
-  if (!res.ok) throw Error(value.error || "Request failed.");
-  return value;
-}
+import { api } from "../api";
 const short = (s: string) => s.slice(0, 6) + "…" + s.slice(-5);
 const trim = (s: string) => s.replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "");
 type Balance = { coin: Coin; available: string; enabled: boolean };
@@ -523,13 +504,18 @@ export default function Home() {
                   : "Activity"}
             </h1>
             {tab === "Send" && (
-              <button
-                className="icon"
-                aria-label="Payment settings"
-                onClick={() => open("Payment settings")}
-              >
-                <SlidersHorizontal size={19} />
-              </button>
+              <div className="line demo-entry">
+                <a href="/app/demo">
+                  Try demo <ArrowUpRight size={15} />
+                </a>
+                <button
+                  className="icon"
+                  aria-label="Payment settings"
+                  onClick={() => open("Payment settings")}
+                >
+                  <SlidersHorizontal size={19} />
+                </button>
+              </div>
             )}
           </div>
           {tab === "Send" ? (

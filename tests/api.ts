@@ -100,6 +100,36 @@ try {
     receiveAmount: "2",
     receiveAsset: "XLM",
   };
+  const simulation = {
+    balances: { USDC: "8", XLM: "50", EURC: "5", PYUSD: "6" },
+    receiveAsset: "USDC",
+    receiveAmount: "5",
+  };
+  const demo = await call("demo", simulation);
+  assert.deepEqual(Object.keys(demo).sort(), [
+    "expires",
+    "feeXLM",
+    "ledger",
+    "legs",
+    "quoted",
+    "receiveAmount",
+    "receiveAsset",
+    "simulation",
+  ]);
+  assert.equal(demo.simulation, true);
+  assert.equal(demo.legs[0].output, "5.0000000");
+  await call("build", demo, 400);
+  await call("submit", demo, 400);
+  await call("demo", { ...simulation, source }, 400);
+  await call("demo", { ...simulation, balances: { USDC: "1" } }, 400);
+  for (const receiveAmount of ["0", "-1", "1.00000001", "1e4", "1000000"])
+    await call("demo", { ...simulation, receiveAmount }, 400);
+  await call(
+    "demo",
+    { ...simulation, balances: { ...simulation.balances, XLM: "0" } },
+    422,
+  );
+  assert.equal(posts, 0);
   const setupIntent = {
     owner: receiver.publicKey(),
     payer: source,
