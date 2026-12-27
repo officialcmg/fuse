@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import {
   Keypair,
+  LiquidityPoolAsset,
   hash,
   Horizon,
   Operation as O,
@@ -10,6 +11,8 @@ import {
 } from "@stellar/stellar-sdk";
 import {
   hex,
+  fmt,
+  units,
   issuers,
   asset,
   input,
@@ -18,7 +21,7 @@ import {
   setup,
   verifySetup,
 } from "@fuse/core";
-import { portfolio } from "../apps/api/network.ts";
+import { portfolio, poolQuote } from "../apps/api/network.ts";
 import { route, now, table } from "../apps/api/router.ts";
 const url = "http://127.0.0.1:18573";
 const net = (await (await fetch(url)).json()).network_passphrase;
@@ -197,3 +200,47 @@ for (const kind of ["rollback", "single", "direct"]) {
   assert((await funds(p)).USDC.enabled);
   console.log(kind, "passed");
 }
+
+// Only this local pool trades XLM for EURC. Its exact integer input must suffice.
+const native = asset("XLM");
+const poolAsset = new LiquidityPoolAsset(native, eur, 30);
+const poolId = poolAsset.toString().split(":")[1];
+await tx(
+  h,
+  [
+    O.changeTrust({ asset: eur }),
+    O.payment({
+      asset: eur,
+      amount: "20",
+      source: b.publicKey(),
+      destination: h.publicKey(),
+    }),
+    O.changeTrust({ asset: poolAsset }),
+    O.liquidityPoolDeposit({
+      liquidityPoolId: poolId,
+      maxAmountA: "20",
+      maxAmountB: "20",
+      minPrice: "1",
+      maxPrice: "1",
+    }),
+  ],
+  b,
+);
+const reserves = { input: units("20"), output: units("20") };
+const swap = poolQuote(reserves, units("0.01"), "receive");
+assert(swap);
+const start = await funds(p);
+await tx(p, [
+  O.pathPaymentStrictReceive({
+    sendAsset: native,
+    sendMax: fmt(swap.cost),
+    destination: p.publicKey(),
+    destAsset: eur,
+    destAmount: fmt(swap.out),
+    path: [],
+  }),
+]);
+const end = await funds(p);
+assert.equal(end.EURC.free - start.EURC.free, swap.out);
+assert.equal(start.XLM.free - end.XLM.free, swap.cost + 100n);
+console.log("Exact direct pool debit passed");

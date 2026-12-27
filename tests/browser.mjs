@@ -6,9 +6,40 @@ try {
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   page.setDefaultTimeout(6000);
-  await page.goto(process.env.SITE || "http://localhost:18576", {
+  const site = new URL(process.env.SITE || "http://localhost:18576").origin;
+  await page.goto(site, { waitUntil: "networkidle" });
+  await page.getByRole("heading", { name: /Many balances/ }).waitFor();
+  for (const width of [1280, 390, 320]) {
+    await page.setViewportSize({ width, height: 820 });
+    assert(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    );
+  }
+  const slider = page.getByRole("slider");
+  await slider.press("ArrowRight");
+  assert.equal(await slider.inputValue(), "21");
+  await page.locator("summary").first().click();
+  assert.equal(await page.locator("details[open]").count(), 1);
+  await page.getByRole("link", { name: /Send a payment/ }).click();
+  await page.waitForURL(site + "/app");
+  const amount = page.locator("#payment-amount");
+  await page.getByText("Recipient receives", { exact: true }).click();
+  assert(await amount.evaluate((e) => e === document.activeElement));
+  await amount.fill("15.25");
+  assert.equal(await amount.inputValue(), "15.25");
+  await page.goto(site + "/?to=example&asset=EURC&amount=4.56", {
     waitUntil: "networkidle",
   });
+  assert.equal(new URL(page.url()).pathname, "/app");
+  assert.equal(await amount.inputValue(), "4.56");
+  assert.equal(
+    await page.getByLabel("Recipient address").inputValue(),
+    "example",
+  );
+  assert.equal(await page.locator(".asset select").inputValue(), "EURC");
+  await page.goto(site + "/app", { waitUntil: "networkidle" });
   for (const width of [1280, 390, 320]) {
     await page.setViewportSize({ width, height: 820 });
     await page.screenshot({ path: "/tmp/fuse-" + width + ".png" });

@@ -2,6 +2,15 @@ export default {
   transpilePackages: ["@fuse/core"],
   devIndicators: false,
   poweredByHeader: false,
+  async redirects() {
+    // Preserve existing payment links, including their destination and amount.
+    return ["to", "asset", "amount"].map((key) => ({
+      source: "/",
+      has: [{ type: "query", key }],
+      destination: "/app",
+      permanent: false,
+    }));
+  },
   async headers() {
     return [
       {

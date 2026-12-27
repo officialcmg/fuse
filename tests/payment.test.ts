@@ -360,3 +360,37 @@ test("one fee suffices for capacity using only existing output", async () => {
     assert.equal(value, fmt(units("3")));
   }
 });
+
+test("a budget-weighted split leaves room for two independent but dearer paths", async () => {
+  const s = snapshot();
+  s.funds.EURC.free = units("4");
+  s.funds.PYUSD.free = units("5");
+  const i = input.parse({
+    ...intent,
+    receiveAsset: "XLM",
+    receiveAmount: "11.5",
+    exclude: ["XLM"],
+    maxSlippageBps: 0,
+  });
+  const p = await route(
+    s,
+    i,
+    async () => rates,
+    async (c, n) => {
+      if (c === "USDC") return [{ path: [], cost: n, out: n }];
+      return [
+        { path: ["USDC"], cost: n, out: n },
+        { path: [], cost: n + n / 100n, out: n },
+      ];
+    },
+  );
+  assert(typeof p !== "string");
+  assert.equal(p.legs.length, 3);
+  assert(
+    p.legs.every(
+      (l) => l.path.length === 0 && units(l.cap) < s.funds[l.coin].free,
+    ),
+  );
+  guard(p, s, rates);
+  verify(build(p).toXDR(), p, i);
+});

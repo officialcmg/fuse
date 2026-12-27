@@ -30,7 +30,8 @@ jobs:
             echo "::error title=Fuse unavailable::$label failed three checks"
             return 1
           }
-          check Website https://fuse.chrismg.dev/ 'Send payment'
+          check Website https://fuse.chrismg.dev/ '/app'
+          check App https://fuse.chrismg.dev/app 'Send payment'
           check API https://api.fuse.chrismg.dev/health/ready '"ready":true'
           if [ "$DELIVERY_CHECK" = true ]; then
             echo "::warning title=Fuse delivery check::Synthetic availability warning. Both endpoints responded normally."

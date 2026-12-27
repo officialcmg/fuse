@@ -305,6 +305,21 @@ export async function route(
       if (a.length !== swaps) return;
       splits.set(a.map((x) => x.c + x.n).join(), a);
     }
+    // A maximum-size probe may use a shared intermediate. Leave slack on
+    // every leg so slightly dearer independent paths can fit their budgets.
+    if (swaps > 1 && swaps === sources.length) {
+      const weights = sources.map((c) => free[c] * r[c]);
+      const total = weights.reduce((a, b) => a + b, 0n);
+      let left = need;
+      add(
+        sources.map((c, j) => {
+          const n =
+            j === sources.length - 1 ? left : (need * weights[j]) / total;
+          left -= n;
+          return { c, n };
+        }),
+      );
+    }
     // A strict-send probe can overshoot a thin book or underestimate usable funds.
     if (swaps === 1) for (const c of sources) add([{ c, n: need }]);
     // Also try a thin book for just the residual after known sources.

@@ -1,4 +1,5 @@
 import {
+  asset,
   base,
   check,
   coins,
@@ -18,7 +19,7 @@ import {
   type Lookup,
   type Route,
 } from "./router.ts";
-import { Networks } from "@stellar/stellar-sdk";
+import { Asset, LiquidityPoolAsset, Networks } from "@stellar/stellar-sdk";
 export const horizon = "https://horizon.stellar.org";
 async function read(url: string, missing = false) {
   const res = await fetch(url, {
@@ -170,7 +171,71 @@ export function prices() {
   return cached.value;
 }
 import { fmt } from "@fuse/core";
-export function paths(d: Coin): Lookup {
+type Reserves = { input: bigint; output: bigint };
+const poolFee = 30;
+const bps = 10000n;
+const net = bps - BigInt(poolFee);
+
+// Match Stellar Core exchangeWithPool. Round required input up, output down.
+// This computes a quote. The separate slippage ceiling still rounds down.
+export function poolQuote(
+  { input, output }: Reserves,
+  n: bigint,
+  kind: "send" | "receive",
+): Route | null {
+  if (input <= 0n || output <= 0n || n <= 0n || output > max || input >= max)
+    return null;
+  if (kind === "receive" && n >= output) return null;
+  const denominator = (output - n) * net;
+  const cost =
+    kind === "send" ? n : (input * n * bps + denominator - 1n) / denominator;
+  if (cost > max - input) return null;
+  const out =
+    kind === "receive" ? n : (output * n * net) / (input * bps + n * net);
+  return out > 0n ? { cost, out, path: [] } : null;
+}
+
+async function reserves(
+  c: Coin,
+  d: Coin,
+  minLedger: number,
+): Promise<Reserves | null> {
+  const a = asset(c),
+    b = asset(d);
+  const [x, y] = Asset.compare(a, b) < 0 ? [a, b] : [b, a];
+  const id = new LiquidityPoolAsset(x, y, poolFee).toString().split(":")[1];
+  const response = await fetch(horizon + "/liquidity_pools/" + id, {
+    signal: AbortSignal.timeout(3500),
+    cache: "no-store",
+    redirect: "error",
+  });
+  if (response.status === 404) return null;
+  const height = Number(response.headers.get("latest-ledger"));
+  check(
+    response.ok && Number.isSafeInteger(height) && height >= minLedger,
+    "Pool data unavailable.",
+  );
+  const p = await response.json();
+  check(
+    p.id === id &&
+      p.type === "constant_product" &&
+      p.fee_bp === poolFee &&
+      p.reserves?.length === 2 &&
+      p.reserves[0].asset === x.toString() &&
+      p.reserves[1].asset === y.toString(),
+    "Unexpected liquidity pool.",
+  );
+  const [first, second] = p.reserves.map((v: { amount: string }) =>
+    units(v.amount),
+  );
+  return x === a
+    ? { input: first, output: second }
+    : { input: second, output: first };
+}
+
+export function paths(d: Coin, minLedger = 0): Lookup {
+  // One reserve snapshot per pair per request. Build and relay use fresh lookups.
+  const pools = new Map<Coin, Promise<Reserves | null>>();
   return async (c, n, kind) => {
     const send = kind === "send",
       a = send ? c : d,
@@ -216,6 +281,21 @@ export function paths(d: Coin): Lookup {
       const cost = units(v.source_amount),
         out = units(v.destination_amount);
       if ((send ? cost : out) === n) routes.push({ cost, out, path });
+    }
+    // The path finder may omit a direct market when multi-hop paths are cheaper.
+    // A direct pool can avoid a market already used by another funding leg.
+    if (!routes.some((q) => q.path.length === 0)) {
+      if (!pools.has(c))
+        pools.set(
+          c,
+          reserves(c, d, minLedger).catch(() => {
+            console.warn("Direct pool lookup unavailable");
+            return null;
+          }),
+        );
+      const pool = await pools.get(c);
+      const direct = pool && poolQuote(pool, n, kind);
+      if (direct) routes.push(direct);
     }
     return routes.sort(
       (x, y) =>

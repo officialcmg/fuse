@@ -24,7 +24,7 @@ Default to one ordinary payment for checkouts, deposits and unknown integrations
 
 ## Services
 
-TypeScript and pnpm workspace. Vercel serves Next.js from apps/web at fuse.chrismg.dev including /docs. Railway production hosts Fastify from apps/api at api.fuse.chrismg.dev with private PostgreSQL for intents, idempotency, developer access and job locks. Build shared packages from the workspace root. No persistent staging, Redis or separate worker. Use disposable CI networks.
+TypeScript and pnpm workspace. Vercel serves Next.js from apps/web at fuse.chrismg.dev with the landing page at /, payment app at /app and guide at /docs. Legacy payment links redirect to /app with their original query parameters. Railway production hosts Fastify from apps/api at api.fuse.chrismg.dev with private PostgreSQL for intents, idempotency, developer access and job locks. Build shared packages from the workspace root. No persistent staging, Redis or separate worker. Use disposable CI networks.
 
 OpenAPI v1 covers assets, balances, capacity, quotes, unsigned builds, optional verification and submission, and status by hash. Clients may submit directly. A server verifier cannot replace independent local checks. Add a thin SDK later.
 
@@ -54,7 +54,7 @@ OpenAPI v1 covers assets, balances, capacity, quotes, unsigned builds, optional 
 
 ### Follow-up checks
 
-- Automated payment tests cover partial and alternative routes, conflict-free capacity and calibrated slippage. Ordered endpoints, quarters, equal and weighted splits form a bounded search. The planner cannot promise a global optimum. The user ceiling limits the adjustment for reference deviation, recent price movement, route length and ledger age. The adjustment freezes before approval.
+- Automated payment tests cover partial and alternative routes, conflict-free capacity and calibrated slippage. Ordered endpoints, quarters, equal, weighted and budget-proportional splits form a bounded search. If path discovery omits a direct market, check the matching constant-product pool and recheck the route before build and relay. The planner cannot promise a global optimum. The user ceiling limits the adjustment for reference deviation, recent price movement, route length and ledger age. The adjustment freezes before approval.
 - The app offers permanent setup in the connected wallet with issuer and locked reserve, then refreshes and requotes. For a blocked recipient, switching to XLM clears the previous amount. Sponsored setup requires both signatures and a fresh state and reserve check. No setup performs cleanup.
 - The relay stores a digest of the signed envelope. Tests stop and reopen the HTTP service and database pool after a lost response, block replacement, race identical retries and exercise expiry. The model abstracts restart as loss of the pending response and treats a single envelope as immutable. A new quote never authorizes a second relay while the first remains unresolved.
 - Checked the private repository flag, Docker context allowlist, Git deployment status, database readiness and the API's mainnet unsigned build. The first hosted Core run exposed a readiness race. Waiting for account ingestion fixed it and CI passed on cc37b56.

@@ -2,7 +2,7 @@
 
 Pay a Stellar address from multiple balances in one atomic transaction. The recipient specifies an exact amount. The sender reviews hard maximums and signs locally.
 
-[App](https://fuse.chrismg.dev) · [Developer guide](https://fuse.chrismg.dev/docs) · [OpenAPI](https://api.fuse.chrismg.dev/openapi.json) · [Release checklist](PLAN.md)
+[Website](https://fuse.chrismg.dev) · [App](https://fuse.chrismg.dev/app) · [Developer guide](https://fuse.chrismg.dev/docs) · [OpenAPI](https://api.fuse.chrismg.dev/openapi.json) · [Release checklist](PLAN.md)
 
 ## Run locally
 
@@ -16,7 +16,7 @@ export NEXT_PUBLIC_API_URL=http://localhost:8080
 pnpm dev
 ```
 
-The app listens on port 3000. The API creates its tables on startup. Production uses a private Railway database reference. Keep credentials out of client variables, logs and commits.
+The landing page is at http://localhost:3000 and the payment app is at http://localhost:3000/app. The API creates its tables on startup. Production uses a private Railway database reference. Keep credentials out of client variables, logs and commits.
 
 ## Verify
 
@@ -39,7 +39,7 @@ If an incident affects settlement, set RELAY_DISABLED=true and redeploy before i
 
 ## Limits
 
-The initial router conservatively excludes wallets with open offers from swaps and rejects overlapping markets. It checks ordered limits, equal, quarter and weighted splits, and alternative paths. This bounded search can miss feasible combinations. Capacity is indicative. Price guardrails use Coinbase and Kraken with EUR as a reference for EURC. The router adjusts tolerance using deviation from reference prices, recent in-process price movement, path length and ledger age. User preferences and route-class ceilings always bind. Failed transactions can still cost a network fee. The API stores plans and settlement evidence for about 24 hours and retains unresolved transactions until reconciled. Signed XDR is never persisted. See PLAN.md for release gates.
+If Horizon omits a direct market, Fuse can calculate a direct quote from the pinned Stellar constant-product pool. Build and relay recheck the route against fresh data. The router conservatively excludes wallets with open offers from swaps and rejects overlapping markets. It checks ordered limits, equal, quarter and weighted splits, and alternative paths. This bounded search can miss feasible combinations. Capacity is indicative. Price guardrails use Coinbase and Kraken with EUR as a reference for EURC. The router adjusts tolerance using deviation from reference prices, recent in-process price movement, path length and ledger age. User preferences and route-class ceilings always bind. Failed transactions can still cost a network fee. The API stores plans and settlement evidence for about 24 hours and retains unresolved transactions until reconciled. Signed XDR is never persisted. See PLAN.md for release gates.
 
 
 Run the compiled web application on localhost port 18578 and use `node --import tsx tests/wallets.mjs` with CHROME configured for offline adapter checks. Requests are intercepted and every test key is disposable. Set up optional server integration credentials by storing only the SHA-256 hex digest of a random 32-byte bearer key in developers.key_digest. Disable the row to revoke it. Public endpoints still work anonymously with IP limits.

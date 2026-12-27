@@ -185,7 +185,13 @@ async function market(i: Intent) {
 async function quote(raw: unknown, capacity: boolean) {
   const i = input.parse(raw),
     s = await snapshot(i);
-  return route(s, i, () => market(i), paths(i.receiveAsset), capacity);
+  return route(
+    s,
+    i,
+    () => market(i),
+    paths(i.receiveAsset, s.ledger),
+    capacity,
+  );
 }
 const costly = { config: { rateLimit: { max: 12, timeWindow: 60000 } } };
 app.post("/v1/capacity", costly, async (req) => {
@@ -198,7 +204,13 @@ app.post("/v1/capacity", costly, async (req) => {
       0n,
     ) / scale;
   return {
-    indicative: await route(s, i, async () => r, paths(i.receiveAsset), true),
+    indicative: await route(
+      s,
+      i,
+      async () => r,
+      paths(i.receiveAsset, s.ledger),
+      true,
+    ),
     portfolioUSD:
       String(value / scale) + "." + String(value % scale).padStart(7, "0"),
   };
@@ -242,7 +254,7 @@ async function fresh(p: Plan) {
     p.legs
       .filter((l) => l.coin !== p.intent.receiveAsset)
       .map(async (l) => {
-        const routes = await paths(p.intent.receiveAsset)(
+        const routes = await paths(p.intent.receiveAsset, s.ledger)(
           l.coin,
           units(l.output),
           "receive",

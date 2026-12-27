@@ -5,7 +5,7 @@ export default function Docs() {
     <>
       <header>
         <Logo />
-        <a href="/">Send payment ↗</a>
+        <a href="/app">Send payment ↗</a>
       </header>
       <article>
         <h1>Build with Fuse</h1>

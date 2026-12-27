@@ -212,7 +212,7 @@ try {
 
     page.on("pageerror", (e) => console.log(e.message));
     try {
-      await page.goto("http://localhost:18578", { waitUntil: "networkidle" });
+      await page.goto("http://localhost:18578/app", { waitUntil: "networkidle" });
       await page.getByLabel("Recipient address").fill(destination);
       await page.getByText("Connect wallet", { exact: true }).last().click();
       await page.getByText(name, { exact: true }).click();
