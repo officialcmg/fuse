@@ -37,8 +37,8 @@ OpenAPI v1 covers assets, balances, capacity, quotes, unsigned builds, optional 
 - [x] Verify sequential execution against Stellar Core. Standard RPC simulateTransaction cannot simulate a classic multi-operation payment.
 - [x] Use Z3 for exact settlement, caps, rounding, reserves and intermediate capacity. Model retry safety in TLA+. Connect models to actual planner and XDR tests with property testing and counterexample fixtures.
 - [x] Build API, independent verifier and app. Exercise sender setup, sponsored recipient consent, signature rejection, forbidden operations, sequence races and duplicate requests.
-- [x] Test simulated Varial, xBull, Rabet and LOBSTR extension approvals through the production browser bundle. Exercise rejection, wrong network, guided wallet-native setup and actual versus estimated debits.
-- [x] Verify Rabet 1.8.0, Varial 5.55.0 and xBull 1.40.0 offline with disposable signers, both delivery modes and rejection. See the README for reproducible checks.
+- [x] Test simulated Varial, xBull, Rabet, HOT and LOBSTR extension approvals through the production browser bundle. Exercise rejection, wrong network, guided wallet-native setup and actual versus estimated debits.
+- [x] Verify HOT Wallet 1.0.142, Rabet 1.8.0, Varial 5.55.0 and xBull 1.40.0 offline with disposable signers, both delivery modes and rejection. See the README for reproducible checks.
 - [x] Check Varial onboarding and LOBSTR mobile pairing through the published extensions, including access cancellation.
 - [ ] Verify interactive approvals in LOBSTR with a paired phone and compare authorized mainnet transfers with ledger receipts. Keep funding addresses, payment test data and results outside the repository.
 - [x] Deploy through private GitHub main to Vercel and Railway. Configure DNS, TLS, private database connection, migrations, IP limits, redacted request timings, job lock, optional developer key accounting, health check and secondary path lookup. Test restore and prior-image startup on disposable infrastructure.

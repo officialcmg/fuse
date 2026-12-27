@@ -56,8 +56,11 @@ try {
   await page.getByText("Done").click();
   await page.getByRole("button", { name: "Connect wallet" }).last().click();
   await page.getByText("Varial").waitFor();
-  for (const name of ["Varial", "xBull", "LOBSTR", "Rabet"]) {
-    const icon = page.getByRole("button", { name, exact: true }).locator("img");
+  for (const name of ["Varial", "xBull", "LOBSTR", "Rabet", "HOT"]) {
+    const label = name === "Varial" ? "Varial Formerly Freighter" : name;
+    const icon = page
+      .getByRole("button", { name: label, exact: true })
+      .locator("img");
     await icon.evaluate((img) => img.decode());
     assert.equal(
       await icon.getAttribute("src"),

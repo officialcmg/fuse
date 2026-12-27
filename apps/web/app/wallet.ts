@@ -1,6 +1,6 @@
 import { Networks } from "@stellar/stellar-sdk";
 import { check, wallet } from "@fuse/core";
-export const names = ["Varial", "xBull", "LOBSTR", "Rabet"] as const;
+export const names = ["Varial", "xBull", "LOBSTR", "Rabet", "HOT"] as const;
 export type Name = (typeof names)[number];
 // Rabet 1.8.0 injects the same interface used by Wallets Kit's RabetModule.
 type Rabet = {
@@ -13,6 +13,22 @@ function rabet() {
     throw new Error("Install or unlock the Rabet extension, then reload Fuse.");
   return provider;
 }
+type Hot = {
+  request(
+    method: "stellar:getAddress",
+    options: Record<string, never>,
+  ): Promise<{ address: string }>;
+  request(
+    method: "stellar:signTransaction",
+    options: { xdr: string; accountToSign: string },
+  ): Promise<{ signedTxXdr: string; signerAddress: string }>;
+};
+function hot() {
+  const provider = (window as Window & { hotExtension?: Hot }).hotExtension;
+  if (!provider?.request)
+    throw new Error("Install or unlock HOT Wallet, then reload Fuse.");
+  return provider;
+}
 export async function connect(name: Name) {
   let address = "";
   if (name === "Varial") {
@@ -23,6 +39,8 @@ export async function connect(name: Name) {
         (await v.getNetworkDetails()).networkPassphrase === Networks.PUBLIC,
       "Connect Varial on Stellar mainnet.",
     );
+  } else if (name === "HOT") {
+    address = (await hot().request("stellar:getAddress", {}))?.address;
   } else if (name === "Rabet") {
     address = (await rabet().connect()).publicKey;
   } else if (name === "LOBSTR") {
@@ -59,6 +77,18 @@ export async function sign({ name, address }: Connected, xdr: string) {
       networkPassphrase: Networks.PUBLIC,
     });
     check(result.signedTxXdr, "Signature declined.");
+    return result.signedTxXdr;
+  }
+  if (name === "HOT") {
+    // Each getAddress opens another consent popup. Pin the signer here,
+    // then verify the returned account and the signature before relay.
+    const result = await hot()
+      .request("stellar:signTransaction", { xdr, accountToSign: address })
+      .catch(() => {
+        throw new Error("HOT Wallet did not sign the transaction.");
+      });
+    check(result?.signedTxXdr, "Signature declined.");
+    check(result.signerAddress === address, "Reconnect your wallet.");
     return result.signedTxXdr;
   }
   if (name === "Rabet") {

@@ -9,6 +9,10 @@ try {
     "Varial",
     "LOBSTR",
     "xBull",
+    "HOT",
+    "HOT-reject",
+    "HOT-switched",
+    "HOT-mismatch",
     "Rabet",
     "Rabet-reject",
     "Rabet-switched",
@@ -20,11 +24,13 @@ try {
     "lost",
     "partial",
   ]) {
-    const name = scenario.startsWith("Rabet")
-      ? "Rabet"
-      : !["xBull", "LOBSTR"].includes(scenario)
-        ? "Varial"
-        : scenario;
+    const name = scenario.startsWith("HOT")
+      ? "HOT"
+      : scenario.startsWith("Rabet")
+        ? "Rabet"
+        : !["xBull", "LOBSTR"].includes(scenario)
+          ? "Varial"
+          : scenario;
     const page = await browser.newPage({ serviceWorkers: "block" });
     page.setDefaultTimeout(5000);
     const key = Keypair.random(),
@@ -170,14 +176,32 @@ try {
     });
     await page.exposeFunction("approveFixture", (raw) => {
       assert.equal(raw, xdr);
-      if (scenario === "reject" || scenario === "Rabet-reject") return "";
+      if (scenario === "reject" || scenario.endsWith("-reject")) return "";
       const t = verify(raw, plan, plan.intent);
-      t.sign(key);
+      t.sign(scenario === "HOT-switched" ? Keypair.random() : key);
       return t.toXDR();
     });
     await page.addInitScript(
       ({ source, networkPassphrase, scenario, other }) => {
         let connections = 0;
+        window.hotExtension = {
+          async request(method, args) {
+            if (method === "stellar:getAddress") {
+              if (++connections > 1)
+                throw new Error("Duplicate connection request");
+              return { address: source };
+            }
+            if (
+              method !== "stellar:signTransaction" ||
+              args.accountToSign !== source
+            )
+              throw new Error("Unexpected HOT request");
+            return {
+              signedTxXdr: await window.approveFixture(args.xdr),
+              signerAddress: scenario === "HOT-mismatch" ? other : source,
+            };
+          },
+        };
         window.rabet = {
           connect: async () => ({
             publicKey:
@@ -254,11 +278,22 @@ try {
       if (scenario === "setup")
         await page.getByText("Refresh and requote").click();
       await page.getByText("Sign and send").click();
-      if (["reject", "Rabet-reject", "Rabet-switched"].includes(scenario)) {
+      if (
+        [
+          "reject",
+          "Rabet-reject",
+          "Rabet-switched",
+          "HOT-reject",
+          "HOT-switched",
+          "HOT-mismatch",
+        ].includes(scenario)
+      ) {
         const message =
-          scenario === "Rabet-switched"
-            ? "Reconnect your wallet."
-            : "Signature declined.";
+          scenario === "HOT-switched"
+            ? "Wrong signing key or network."
+            : scenario === "Rabet-switched" || scenario === "HOT-mismatch"
+              ? "Reconnect your wallet."
+              : "Signature declined.";
         await page.getByRole("alert").filter({ hasText: message }).waitFor();
         assert.equal(submissions, 0);
         await page.close();

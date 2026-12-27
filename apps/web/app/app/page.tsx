@@ -838,7 +838,10 @@ export default function Home() {
                     height={34}
                     alt=""
                   />
-                  {name}
+                  <span>
+                    <span>{name}</span>
+                    {name === "Varial" && <small>Formerly Freighter</small>}
+                  </span>
                   <ArrowRight size={18} />
                 </button>
               ))}

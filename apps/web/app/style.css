@@ -608,6 +608,16 @@ pre {
   gap: 13px;
   padding: 12px 15px;
 }
+.wallet-choice small {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+.wallet-choice > span {
+  text-align: left;
+}
 .wallet-choice img {
   border-radius: 9px;
   object-fit: contain;
