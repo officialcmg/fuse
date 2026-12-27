@@ -24,6 +24,17 @@ const net = (await (await fetch(url)).json()).network_passphrase;
 assert.equal(net, "Standalone Network ; February 2017");
 const server = new Horizon.Server(url, { allowHttp: true });
 const root = Keypair.fromRawEd25519Seed(hash(Buffer.from(net)));
+
+// Horizon can answer ledger queries before account ingestion is ready.
+for (let attempt = 0; ; attempt++) {
+  try {
+    await server.loadAccount(root.publicKey());
+    break;
+  } catch (error) {
+    if (attempt >= 45) throw error;
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+  }
+}
 const [a, b, p, r, h] = Array.from({ length: 5 }, () => Keypair.random());
 issuers.USDC = a.publicKey();
 issuers.EURC = b.publicKey();
