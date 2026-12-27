@@ -816,10 +816,7 @@ export default function Home() {
           )}
           {modal === "Connect wallet" && (
             <>
-              <p>
-                Choose your Stellar mainnet wallet. Your keys stay in your
-                wallet.
-              </p>
+              <p>Choose your Stellar mainnet wallet.</p>
               {names.map((name) => (
                 <button
                   key={name}
@@ -834,7 +831,7 @@ export default function Home() {
                     })
                   }
                 >
-                  {/* Local copies of Stellar Wallets Kit 2.8.0 productIcon assets. */}
+                  {/* Local icons from Wallets Kit 2.8.0 and Rabet 1.8.0. */}
                   <img
                     src={`/wallets/${name.toLowerCase()}.png`}
                     width={34}

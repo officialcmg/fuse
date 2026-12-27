@@ -241,8 +241,7 @@ const guides = [
           </p>
           <Note warn>
             <b>Stellar mainnet.</b> Quotes and unsigned builds move no funds.
-            Submitting a signed payment can spend real assets. Keep secret keys
-            and recovery phrases in the wallet.
+            Submitting a signed payment can spend real assets.
           </Note>
         </>,
       ),

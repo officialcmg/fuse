@@ -9,6 +9,9 @@ try {
     "Varial",
     "LOBSTR",
     "xBull",
+    "Rabet",
+    "Rabet-reject",
+    "Rabet-switched",
     "reject",
     "wrong",
     "setup",
@@ -17,7 +20,11 @@ try {
     "lost",
     "partial",
   ]) {
-    const name = !["xBull", "LOBSTR"].includes(scenario) ? "Varial" : scenario;
+    const name = scenario.startsWith("Rabet")
+      ? "Rabet"
+      : !["xBull", "LOBSTR"].includes(scenario)
+        ? "Varial"
+        : scenario;
     const page = await browser.newPage({ serviceWorkers: "block" });
     page.setDefaultTimeout(5000);
     const key = Keypair.random(),
@@ -163,13 +170,26 @@ try {
     });
     await page.exposeFunction("approveFixture", (raw) => {
       assert.equal(raw, xdr);
-      if (scenario === "reject") return "";
+      if (scenario === "reject" || scenario === "Rabet-reject") return "";
       const t = verify(raw, plan, plan.intent);
       t.sign(key);
       return t.toXDR();
     });
     await page.addInitScript(
-      ({ source, networkPassphrase }) => {
+      ({ source, networkPassphrase, scenario, other }) => {
+        let connections = 0;
+        window.rabet = {
+          connect: async () => ({
+            publicKey:
+              ++connections > 1 && scenario === "Rabet-switched"
+                ? other
+                : source,
+          }),
+          sign: async (raw, network) => {
+            if (network !== "mainnet") throw new Error("Unexpected network");
+            return { xdr: await window.approveFixture(raw) };
+          },
+        };
         window.xBullSDK = {
           getAddress: async () => ({ address: source }),
           signTransaction: async ({ xdr }) => ({
@@ -205,6 +225,8 @@ try {
       },
       {
         source,
+        scenario,
+        other,
         networkPassphrase:
           scenario === "wrong" ? Networks.TESTNET : Networks.PUBLIC,
       },
@@ -212,7 +234,9 @@ try {
 
     page.on("pageerror", (e) => console.log(e.message));
     try {
-      await page.goto("http://localhost:18578/app", { waitUntil: "networkidle" });
+      await page.goto("http://localhost:18578/app", {
+        waitUntil: "networkidle",
+      });
       await page.getByLabel("Recipient address").fill(destination);
       await page.getByText("Connect wallet", { exact: true }).last().click();
       await page.getByText(name, { exact: true }).click();
@@ -227,7 +251,7 @@ try {
       if (scenario === "setup")
         await page.getByText("Refresh and requote").click();
       await page.getByText("Sign and send").click();
-      if (scenario === "reject") {
+      if (["reject", "Rabet-reject", "Rabet-switched"].includes(scenario)) {
         await page.getByRole("alert").waitFor();
         assert.equal(submissions, 0);
         await page.close();

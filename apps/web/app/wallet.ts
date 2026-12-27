@@ -1,7 +1,18 @@
 import { Networks } from "@stellar/stellar-sdk";
 import { check, wallet } from "@fuse/core";
-export const names = ["Varial", "xBull", "LOBSTR"] as const;
+export const names = ["Varial", "xBull", "LOBSTR", "Rabet"] as const;
 export type Name = (typeof names)[number];
+// Rabet 1.8.0 injects the same interface used by Wallets Kit's RabetModule.
+type Rabet = {
+  connect(): Promise<{ publicKey: string }>;
+  sign(xdr: string, network: "mainnet"): Promise<{ xdr: string }>;
+};
+function rabet() {
+  const provider = (window as Window & { rabet?: Rabet }).rabet;
+  if (!provider?.connect || !provider.sign)
+    throw new Error("Install or unlock the Rabet extension, then reload Fuse.");
+  return provider;
+}
 export async function connect(name: Name) {
   let address = "";
   if (name === "Varial") {
@@ -12,6 +23,8 @@ export async function connect(name: Name) {
         (await v.getNetworkDetails()).networkPassphrase === Networks.PUBLIC,
       "Connect Varial on Stellar mainnet.",
     );
+  } else if (name === "Rabet") {
+    address = (await rabet().connect()).publicKey;
   } else if (name === "LOBSTR") {
     address = await (
       await import("@lobstrco/signer-extension-api")
@@ -47,6 +60,18 @@ export async function sign({ name, address }: Connected, xdr: string) {
     });
     check(result.signedTxXdr, "Signature declined.");
     return result.signedTxXdr;
+  }
+  if (name === "Rabet") {
+    const provider = rabet();
+    check(
+      (await provider.connect()).publicKey === address,
+      "Reconnect your wallet.",
+    );
+    const result = await provider.sign(xdr, "mainnet").catch(() => {
+      throw new Error("Rabet did not sign the transaction. Check your wallet.");
+    });
+    check(result?.xdr, "Signature declined.");
+    return result.xdr;
   }
   if (name === "LOBSTR") {
     const l = await import("@lobstrco/signer-extension-api");

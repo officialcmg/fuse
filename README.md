@@ -31,6 +31,12 @@ docker stop fuse-core-check fuse-db-check
 
 The HTTP suite requires the disposable database above. It uses test signatures and intercepts every provider call. The Core suite checks the standalone network passphrase and substitutes disposable issuers only in the test process. Run TLC from verification with `java -cp /path/to/tla2tools.jar tlc2.TLC Retry.tla`. For browser checks, install Playwright Chromium or set CHROME to a local executable, then run `SITE=http://localhost:3000 node tests/browser.mjs`.
 
+### Optional Rabet extension check
+
+Download the [official Rabet 1.8.0 release](https://github.com/rabetofficial/rabet-extension/releases/tag/V1.8.0) and verify the ZIP SHA-256 against the publisher's release digest before extracting. Set `RABET_DIR` to the directory containing `manifest.json`. Install Playwright Chromium with `pnpm exec playwright install chromium` or set `TEST_CHROMIUM` to a Chrome for Testing executable. Run `node --import tsx tests/rabet.mjs` from the project root.
+
+The check uses the actual extension in a disposable browser profile and a newly generated, unfunded account. It verifies signed four-operation envelopes for both delivery modes and a rejection. It blocks external traffic and never submits a transaction. The standard browser suite separately exercises the app with simulated wallet providers.
+
 ## Deployment and recovery
 
 Vercel builds apps/web from private GitHub main. Railway builds the API Dockerfile from the root and checks /health/ready against PostgreSQL. Set DATABASE_URL from the private PostgreSQL service and PORT to 8080. No signing material is required.
