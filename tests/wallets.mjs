@@ -9,6 +9,9 @@ try {
     "Varial",
     "LOBSTR",
     "xBull",
+    "Hana",
+    "Hana-reject",
+    "Hana-switched",
     "HOT",
     "HOT-reject",
     "HOT-switched",
@@ -24,13 +27,12 @@ try {
     "lost",
     "partial",
   ]) {
-    const name = scenario.startsWith("HOT")
-      ? "HOT"
-      : scenario.startsWith("Rabet")
-        ? "Rabet"
-        : !["xBull", "LOBSTR"].includes(scenario)
-          ? "Varial"
-          : scenario;
+    const walletName = scenario.split("-")[0];
+    const name = ["HOT", "Hana", "Rabet", "xBull", "LOBSTR"].includes(
+      walletName,
+    )
+      ? walletName
+      : "Varial";
     const page = await browser.newPage({ serviceWorkers: "block" });
     page.setDefaultTimeout(5000);
     const key = Keypair.random(),
@@ -178,12 +180,29 @@ try {
       assert.equal(raw, xdr);
       if (scenario === "reject" || scenario.endsWith("-reject")) return "";
       const t = verify(raw, plan, plan.intent);
-      t.sign(scenario === "HOT-switched" ? Keypair.random() : key);
+      t.sign(
+        ["HOT-switched", "Hana-switched"].includes(scenario)
+          ? Keypair.random()
+          : key,
+      );
       return t.toXDR();
     });
     await page.addInitScript(
       ({ source, networkPassphrase, scenario, other }) => {
         let connections = 0;
+        window.hanaWallet = {
+          stellar: {
+            getPublicKey: async () => source,
+            signTransaction: async (args) => {
+              if (
+                args.accountToSign !== source ||
+                args.networkPassphrase !== networkPassphrase
+              )
+                throw new Error("Unexpected Hana request");
+              return window.approveFixture(args.xdr);
+            },
+          },
+        };
         window.hotExtension = {
           async request(method, args) {
             if (method === "stellar:getAddress") {
@@ -283,17 +302,18 @@ try {
           "reject",
           "Rabet-reject",
           "Rabet-switched",
+          "Hana-reject",
+          "Hana-switched",
           "HOT-reject",
           "HOT-switched",
           "HOT-mismatch",
         ].includes(scenario)
       ) {
-        const message =
-          scenario === "HOT-switched"
-            ? "Wrong signing key or network."
-            : scenario === "Rabet-switched" || scenario === "HOT-mismatch"
-              ? "Reconnect your wallet."
-              : "Signature declined.";
+        const message = ["HOT-switched", "Hana-switched"].includes(scenario)
+          ? "Wrong signing key or network."
+          : scenario === "Rabet-switched" || scenario === "HOT-mismatch"
+            ? "Reconnect your wallet."
+            : "Signature declined.";
         await page.getByRole("alert").filter({ hasText: message }).waitFor();
         assert.equal(submissions, 0);
         await page.close();

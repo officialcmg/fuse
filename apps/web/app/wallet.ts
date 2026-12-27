@@ -7,6 +7,7 @@ export const names = [
   "Rabet",
   "MetaMask",
   "HOT",
+  "Hana",
 ] as const;
 export type Name = (typeof names)[number];
 // Rabet 1.8.0 injects the same interface used by Wallets Kit's RabetModule.
@@ -36,6 +37,21 @@ function hot() {
     throw new Error("Install or unlock HOT Wallet, then reload Fuse.");
   return provider;
 }
+type Hana = {
+  getPublicKey(): Promise<string>;
+  signTransaction(options: {
+    xdr: string;
+    accountToSign: string;
+    networkPassphrase: string;
+  }): Promise<string>;
+};
+function hana() {
+  const provider = (window as Window & { hanaWallet?: { stellar?: Hana } })
+    .hanaWallet?.stellar;
+  if (!provider?.getPublicKey || !provider.signTransaction)
+    throw new Error("Open Hana, enable Stellar and reconnect.");
+  return provider;
+}
 let metaMask:
   import("@metamask/connect-stellar").MetaMaskStellarAdapter | undefined;
 async function getMetaMask() {
@@ -59,6 +75,8 @@ export async function connect(name: Name) {
       "Connect a Stellar account in MetaMask.",
     );
     address = result.address;
+  } else if (name === "Hana") {
+    address = await hana().getPublicKey();
   } else if (name === "HOT") {
     address = (await hot().request("stellar:getAddress", {}))?.address;
   } else if (name === "Rabet") {
@@ -119,6 +137,19 @@ export async function sign({ name, address }: Connected, xdr: string) {
       "Reconnect your wallet.",
     );
     return result.signedTxXdr;
+  }
+  if (name === "Hana") {
+    const signed = await hana()
+      .signTransaction({
+        xdr,
+        accountToSign: address,
+        networkPassphrase: Networks.PUBLIC,
+      })
+      .catch(() => {
+        throw new Error("Hana did not sign the transaction.");
+      });
+    check(typeof signed === "string" && signed, "Signature declined.");
+    return signed;
   }
   if (name === "HOT") {
     // Each getAddress opens another consent popup. Pin the signer here,

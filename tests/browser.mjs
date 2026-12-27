@@ -63,6 +63,7 @@ try {
     "Rabet",
     "MetaMask",
     "HOT",
+    "Hana",
   ]) {
     const label = name === "Varial" ? "Varial Formerly Freighter" : name;
     const icon = page

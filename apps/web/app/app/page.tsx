@@ -365,8 +365,8 @@ export default function Home() {
       "Transaction changed.",
     );
     setBusy(
-      connected.name === "MetaMask"
-        ? "Check MetaMask for approval"
+      ["MetaMask", "Hana"].includes(connected.name)
+        ? `Check ${connected.name} for approval`
         : "Approve in wallet",
     );
     const signed = await waitForWallet(
@@ -820,7 +820,9 @@ export default function Home() {
           )}
           {modal === "Connect wallet" && (
             <>
-              <p>Choose your Stellar mainnet wallet.</p>
+              <p role="status">
+                {busy || "Choose your Stellar mainnet wallet."}
+              </p>
               {names.map((name) => (
                 <button
                   key={name}
@@ -828,11 +830,16 @@ export default function Home() {
                   disabled={!!busy}
                   onClick={() =>
                     run(
-                      name === "MetaMask"
-                        ? "Check MetaMask for the connection request"
-                        : "Connecting",
+                      name === "Hana"
+                        ? "Open Hana and authorize your account. Open it again to enable Stellar, then reconnect if needed."
+                        : name === "MetaMask"
+                          ? "Check MetaMask for the connection request."
+                          : "Connecting",
                       async () => {
-                        const c = await waitForWallet(connect(name));
+                        const c = await waitForWallet(
+                          connect(name),
+                          name === "Hana" ? 90000 : undefined,
+                        );
                         await refresh(c.address, true);
                         switchWallet(c);
                         open("");
@@ -1057,7 +1064,9 @@ export default function Home() {
               </a>
             </>
           )}
-          {busy && modal !== "Review payment" && <p role="status">{busy}…</p>}
+          {busy && modal !== "Review payment" && modal !== "Connect wallet" && (
+            <p role="status">{busy}…</p>
+          )}
           {err}
         </div>
       </dialog>
