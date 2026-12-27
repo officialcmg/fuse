@@ -241,7 +241,10 @@ try {
       await page.getByText("Connect wallet", { exact: true }).last().click();
       await page.getByText(name, { exact: true }).click();
       if (scenario === "wrong") {
-        await page.getByRole("alert").waitFor();
+        await page
+          .getByRole("alert")
+          .filter({ hasText: "Connect Varial on Stellar mainnet." })
+          .waitFor();
         assert.equal(submissions, 0);
         await page.close();
         console.log("wrong network rejected");
@@ -252,10 +255,14 @@ try {
         await page.getByText("Refresh and requote").click();
       await page.getByText("Sign and send").click();
       if (["reject", "Rabet-reject", "Rabet-switched"].includes(scenario)) {
-        await page.getByRole("alert").waitFor();
+        const message =
+          scenario === "Rabet-switched"
+            ? "Reconnect your wallet."
+            : "Signature declined.";
+        await page.getByRole("alert").filter({ hasText: message }).waitFor();
         assert.equal(submissions, 0);
         await page.close();
-        console.log("declined signature stopped");
+        console.log(scenario, "stopped before relay");
         continue;
       }
       if (scenario === "lost") {
