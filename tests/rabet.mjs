@@ -1,3 +1,5 @@
+import { adapter } from "./extension-adapter.mjs";
+import { extensionPlan } from "./extension-plan.mjs";
 // Optional offline check of the published Rabet extension. No existing profile,
 // funded signer, remote site, user-supplied key or submission endpoint is used.
 import { chromium } from "playwright";
@@ -66,12 +68,15 @@ try {
     }),
   );
   await app.goto("http://localhost:18579/");
+  await app.addScriptTag({ content: adapter });
   await app.waitForFunction(() => !!window.rabet);
   async function request(action, xdr) {
     await app.evaluate((raw) => {
       document.querySelector("button").onclick = () => {
         window.result = (
-          raw ? window.rabet.sign(raw, "mainnet") : window.rabet.connect()
+          raw
+            ? window.fuse.sign(window.connected, raw)
+            : window.fuse.connect("Rabet").then((c) => (window.connected = c))
         ).catch(() => null);
       };
     }, xdr);
@@ -90,66 +95,13 @@ try {
     await click(popup, action);
     return app.evaluate(() => window.result);
   }
-  assert.equal((await request("Connect")).publicKey, source);
+  assert.equal((await request("Connect")).address, source);
   const destination = Keypair.random().publicKey();
   for (const mode of ["single", "direct"]) {
-    const quoted = Math.floor(Date.now() / 1000);
-    const plan = {
-      intent: {
-        source,
-        destination,
-        receiveAmount: "20",
-        receiveAsset: "USDC",
-        mode,
-        memo: mode === "single" ? "4321" : "FUSE 123",
-        memoType: mode === "single" ? "id" : "text",
-        protect: {},
-        exclude: [],
-        maxSlippageBps: 75,
-      },
-      legs: [
-        {
-          coin: "USDC",
-          estimate: "8",
-          cap: "8",
-          output: "8",
-          path: [],
-          bps: 0,
-        },
-        {
-          coin: "XLM",
-          estimate: "20",
-          cap: "20.15",
-          output: "6",
-          path: [],
-          bps: 75,
-        },
-        {
-          coin: "EURC",
-          estimate: "3",
-          cap: "3.009",
-          output: "3",
-          path: [],
-          bps: 30,
-        },
-        {
-          coin: "PYUSD",
-          estimate: "3",
-          cap: "3.003",
-          output: "3",
-          path: [],
-          bps: 10,
-        },
-      ],
-      fee: "4000",
-      sequence: "5",
-      expires: quoted + 75,
-      quoted,
-      ledger: 1,
-    };
+    const plan = extensionPlan(source, destination, mode);
     const original = build(plan);
     assert.equal(original.operations.length, 4);
-    const { xdr } = await request("Confirm", original.toXDR());
+    const xdr = await request("Confirm", original.toXDR());
     assert.equal(
       hex(verify(xdr, plan, plan.intent, true).hash()),
       hex(original.hash()),

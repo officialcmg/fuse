@@ -31,11 +31,18 @@ docker stop fuse-core-check fuse-db-check
 
 The HTTP suite requires the disposable database above. It uses test signatures and intercepts every provider call. The Core suite checks the standalone network passphrase and substitutes disposable issuers only in the test process. Run TLC from verification with `java -cp /path/to/tla2tools.jar tlc2.TLC Retry.tla`. For browser checks, install Playwright Chromium or set CHROME to a local executable, then run `SITE=http://localhost:3000 node tests/browser.mjs`.
 
-### Optional Rabet extension check
+### Offline wallet extension checks
 
-Download the [official Rabet 1.8.0 release](https://github.com/rabetofficial/rabet-extension/releases/tag/V1.8.0) and verify the ZIP SHA-256 against the publisher's release digest before extracting. Set `RABET_DIR` to the directory containing `manifest.json`. Install Playwright Chromium with `pnpm exec playwright install chromium` or set `TEST_CHROMIUM` to a Chrome for Testing executable. Run `node --import tsx tests/rabet.mjs` from the project root.
+Use the published builds below. For each wallet set its directory variable to the extracted folder containing `manifest.json`. Install Playwright Chromium with `pnpm exec playwright install chromium` or set `TEST_CHROMIUM` to a Chrome for Testing executable. Run from the project root. These checks use disposable browser profiles, never use your wallet profile and never submit a transaction.
 
-The check uses the actual extension in a disposable browser profile and a newly generated, unfunded account. It verifies signed four-operation envelopes for both delivery modes and a rejection. It blocks external traffic and never submits a transaction. The standard browser suite separately exercises the app with simulated wallet providers.
+| Extension | Directory variable | Run | What it checks |
+| --- | --- | --- | --- |
+| [Rabet 1.8.0](https://github.com/rabetofficial/rabet-extension/releases/tag/V1.8.0) | `RABET_DIR` | `node --import tsx tests/rabet.mjs` | Four-asset signatures for both modes and refusal |
+| [xBull 1.40.0](https://chromewebstore.google.com/detail/xbull-wallet/omajpeaffjgmlpmhbfdjepdejoemifpe) | `XBULL_DIR` | `node --import tsx tests/xbull.mjs` | Four-asset signatures for both modes and refusal |
+| [Varial 5.55.0](https://chromewebstore.google.com/detail/varial-wallet/bcacfldlkkdogcmkkibnjlakofdplcbk) | `VARIAL_DIR` | `node tests/varial.mjs` | Extension detection, onboarding and cancelled access |
+| [LOBSTR 2.2.0](https://chromewebstore.google.com/detail/lobstr/ldiagbjmlmjiieclmdkagofdjcgodjle) | `LOBSTR_DIR` | `node tests/lobstr.mjs` | Stellar capability, phone pairing prompt and cancellation |
+
+Verify published checksums when available. The signing tests generate unfunded accounts and check the transaction hash and signature locally. LOBSTR needs a paired phone for approval. The standard browser suite separately exercises the app with simulated wallet responses.
 
 ## Deployment and recovery
 
