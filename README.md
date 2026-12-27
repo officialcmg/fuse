@@ -39,8 +39,10 @@ Use the published builds below. For each wallet set its directory variable to th
 | --- | --- | --- | --- |
 | [Rabet 1.8.0](https://github.com/rabetofficial/rabet-extension/releases/tag/V1.8.0) | `RABET_DIR` | `node --import tsx tests/rabet.mjs` | Four-asset signatures for both modes and refusal |
 | [xBull 1.40.0](https://chromewebstore.google.com/detail/xbull-wallet/omajpeaffjgmlpmhbfdjepdejoemifpe) | `XBULL_DIR` | `node --import tsx tests/xbull.mjs` | Four-asset signatures for both modes and refusal |
-| [Varial 5.55.0](https://chromewebstore.google.com/detail/varial-wallet/bcacfldlkkdogcmkkibnjlakofdplcbk) | `VARIAL_DIR` | `node tests/varial.mjs` | Extension detection, onboarding and cancelled access |
+| [Varial 5.55.0](https://chromewebstore.google.com/detail/varial-wallet/bcacfldlkkdogcmkkibnjlakofdplcbk) | `VARIAL_DIR` | `node tests/varial.mjs` | Detection and cancelled access by default. Both signing modes and refusal with explicit opt-in |
 | [LOBSTR 2.2.0](https://chromewebstore.google.com/detail/lobstr/ldiagbjmlmjiieclmdkagofdjcgodjle) | `LOBSTR_DIR` | `node tests/lobstr.mjs` | Stellar capability, phone pairing prompt and cancellation |
+
+For the optional Varial signing check, review the Terms of Use in Varial 5.55.0 first. Only if you agree, run `VARIAL_ACCEPT_TERMS=5.55.0 node --import tsx tests/varial.mjs`. This accepts those terms in a new disposable profile and creates an unfunded wallet. The test intercepts `https://fuse.test/` locally because Varial blocks signing over plain HTTP by default.
 
 Verify published checksums when available. The signing tests generate unfunded accounts and check the transaction hash and signature locally. LOBSTR needs a paired phone for approval. The standard browser suite separately exercises the app with simulated wallet responses.
 
