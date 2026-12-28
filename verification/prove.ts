@@ -1,7 +1,7 @@
 import { init } from "z3-solver";
 import assert from "node:assert/strict";
 const { Context } = await init();
-const { Int, Solver } = new Context("payment");
+const { Int, Solver, If } = new Context("payment");
 const [n, bps, balance, reserve, fee, floor, owed, existing, limit, a, b] = [
   "n",
   "bps",
@@ -24,6 +24,10 @@ async function prove(
   claim: ReturnType<typeof n.ge>,
   expected = "unsat",
 ) {
+  // Contradictory assumptions would make any safety claim pass.
+  const witness = new Solver();
+  witness.add(...assumptions);
+  assert.equal(await witness.check(), "sat", label + " has no feasible inputs");
   const solver = new Solver();
   solver.add(...assumptions, claim.not());
   assert.equal(await solver.check(), expected);
@@ -85,4 +89,107 @@ await prove(
   "Self XLM target survives any fee up to the bid",
   [fee.ge(0), a.ge(0), a.le(fee), b.eq(owed.sub(existing).add(fee))],
   existing.add(b).sub(a).ge(owed),
+);
+
+// XLM input, in stroops. Sponsorship counts are reserve units, not XLM.
+const [
+  base,
+  entries,
+  sponsoring,
+  sponsored,
+  liabilities,
+  buffer,
+  ops,
+  actualFee,
+  c,
+] = [
+  "base",
+  "entries",
+  "sponsoring",
+  "sponsored",
+  "liabilities",
+  "buffer",
+  "ops",
+  "actualFee",
+  "c",
+].map((name) => Int.const(name));
+const locked = base.mul(entries.add(2).add(sponsoring).sub(sponsored));
+const reserveInputs = [
+  base.gt(0),
+  entries.ge(0),
+  sponsoring.ge(0),
+  sponsored.ge(0),
+  sponsored.le(entries.add(2)),
+  liabilities.ge(0),
+];
+await prove(
+  "Reserve detail reconciles including other entries and sponsorship",
+  [...reserveInputs, n.ge(0), n.le(entries)],
+  base
+    .mul(2)
+    .add(n.mul(base))
+    .add(entries.sub(n).mul(base))
+    .add(sponsoring.mul(base))
+    .sub(sponsored.mul(base))
+    .eq(locked),
+);
+const feeBid = fee.mul(ops);
+await prove(
+  "Max preserves both the buffer and the user floor after actual fees",
+  [
+    ...reserveInputs,
+    fee.ge(0),
+    ops.ge(1),
+    ops.le(4),
+    floor.ge(0),
+    buffer.ge(0),
+    actualFee.ge(0),
+    actualFee.le(feeBid),
+    a.ge(0),
+    a.le(n),
+    n.le(
+      balance
+        .sub(locked)
+        .sub(liabilities)
+        .sub(feeBid)
+        .sub(If(floor.ge(buffer), floor, buffer)),
+    ),
+  ],
+  balance
+    .sub(a)
+    .sub(actualFee)
+    .sub(locked)
+    .sub(liabilities)
+    .ge(floor)
+    .and(balance.sub(a).sub(actualFee).sub(locked).sub(liabilities).ge(buffer)),
+);
+// Up to three strict-receive credits. Unused slots are zero.
+const credits = a.add(b).add(c);
+const room = limit.sub(balance).sub(liabilities);
+const incoming = [
+  a.ge(0),
+  b.ge(0),
+  c.ge(0),
+  liabilities.ge(0),
+  credits.le(room),
+];
+await prove(
+  "Every checkout prefix fits after buying liabilities",
+  incoming,
+  a.le(room).and(a.add(b).le(room)).and(credits.le(room)),
+);
+await prove(
+  "One checkout debit preserves unused output holdings",
+  [
+    ...incoming,
+    existing.ge(0),
+    existing.le(balance),
+    existing.add(credits).eq(owed),
+  ],
+  balance.add(credits).sub(owed).eq(balance.sub(existing)),
+);
+await prove(
+  "Issued-asset self target counts starting holdings once",
+  [...incoming, owed.gt(balance), credits.eq(owed.sub(balance))],
+  balance.add(credits).eq(owed),
 );

@@ -1,6 +1,8 @@
 // Test the rendered guide, including keyboard and narrow-screen access.
 import { chromium } from "playwright";
 import assert from "node:assert/strict";
+import { tsImport } from "tsx/esm/api";
+const { openapi } = await tsImport("../apps/api/schema.ts", import.meta.url);
 const browser = await chromium.launch({ executablePath: process.env.CHROME });
 const site = new URL(process.env.SITE ?? "http://localhost:18578").origin;
 try {
@@ -25,6 +27,23 @@ try {
       ids: Array.from(document.querySelectorAll("[id]"), (el) => el.id),
       links: Array.from(document.querySelectorAll("a[href]"), (el) => el.href),
     }));
+    if (new URL(url).pathname === "/docs/api") {
+      const listed = await page
+        .locator("main a [data-method]")
+        .evaluateAll((nodes) =>
+          nodes.map(
+            (el) =>
+              el.dataset.method + " /v1" + el.nextElementSibling.textContent,
+          ),
+        );
+      const expected = Object.entries(openapi.paths).flatMap(
+        ([path, methods]) =>
+          Object.keys(methods).map(
+            (method) => method.toUpperCase() + " " + path,
+          ),
+      );
+      assert.deepEqual(listed.sort(), expected.sort());
+    }
     visited.set(url, ids);
     for (const href of links)
       if (href.startsWith(site + "/docs")) targets.add(href);

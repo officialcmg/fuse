@@ -133,6 +133,7 @@ const endpoints = [
     "Read balances and receiving room.",
     "assets#balances",
   ],
+  ["POST /demo", "Preview a route with simulated balances.", "api#demo"],
   ["POST /quotes/max", "Find the largest verified payment.", "quotes#max"],
   ["POST /capacity", "Estimate payable output.", "quotes#capacity"],
   ["POST /quotes", "Get a payment plan and hash.", "quotes#intent"],
@@ -399,10 +400,10 @@ if (check.hash !== hash) throw new Error("Verification failed");`}
           <RouteName value="GET /prices" />
           <p>
             The <code>usd</code> object maps each supported asset to its
-            approximate dollar price per unit as a decimal string. Multiply
-            each eligible balance by its price and sum the results. Hide the
-            estimate if prices are unavailable. Use a quote to check what a
-            recipient can receive after fees and conversion costs.
+            approximate dollar price per unit as a decimal string. Multiply each
+            eligible balance by its price and sum the results. Hide the estimate
+            if prices are unavailable. Use a quote to check what a recipient can
+            receive after fees and conversion costs.
           </p>
           <RouteName value="GET /balances/{source}" />
           <p>
@@ -1404,7 +1405,7 @@ if (
     title: "API reference",
     words:
       "OpenAPI specification base URL JSON methods authentication API key X-API-Key developer",
-    lead: "All ten payment API endpoints use the same mainnet base URL. Select a path for its request fields, response and examples.",
+    lead: "All Fuse API endpoints use the same mainnet base URL. Select a path for its request fields, response and examples.",
     sections: [
       block(
         "endpoints",
@@ -1427,6 +1428,35 @@ if (
             </a>{" "}
             includes the request and response schemas. The schema uses full
             paths including <code>/v1</code>.
+          </p>
+        </>,
+      ),
+      block(
+        "demo",
+        "Preview a payment",
+        <>
+          <RouteName value="POST /demo" />
+          <p>
+            Supply simulated spendable balances for all four assets, including
+            zeros. Use decimal strings with up to seven fractional digits and at
+            most six whole digits. The requested amount must be positive. The
+            preview uses live liquidity and assumes the recipient can receive
+            the asset.
+          </p>
+          <Code
+            js={`const preview = await api("/demo", {
+  balances: { XLM: "50", USDC: "8", EURC: "4", PYUSD: "4" },
+  receiveAsset: "USDC",
+  receiveAmount: "20"
+});
+console.table(preview.legs);`}
+          />
+          <p>
+            The response includes <code>simulation: true</code>, the requested
+            asset and amount, <code>legs</code>, <code>feeXLM</code>, the ledger
+            and quote timestamps. It has no quote ID and cannot be built or
+            submitted. See <a href="/docs/quotes#no-safe-route">route errors</a>
+            .
           </p>
         </>,
       ),
