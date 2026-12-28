@@ -70,7 +70,11 @@ try {
       return route.fulfill({
         status: 422,
         headers,
-        json: { error: "No safe route." },
+        json: {
+          code: "NO_SAFE_ROUTE",
+          error: "No safe route.",
+          blockers: ["PRICE_LIMIT", "SPEND_LIMIT"],
+        },
       });
     return route.fulfill({
       headers,
@@ -117,7 +121,7 @@ try {
   assert.equal(await total.count(), 0);
   await page.getByLabel("Recipient receives").fill("99");
   await page.getByText("Preview route").click();
-  await page.getByText("No safe route.").waitFor();
+  await page.getByText(/price limits, spending limits/).waitFor();
   await page.getByRole("button", { name: "Reset" }).click();
   await total.waitFor();
   assert.equal(await page.getByLabel("USDC balance").inputValue(), "8");

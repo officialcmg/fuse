@@ -1,5 +1,11 @@
 import { z } from "zod";
-import { coins, input, setupInput } from "@fuse/core";
+import {
+  errorCodes,
+  routeBlockers,
+  coins,
+  input,
+  setupInput,
+} from "@fuse/core";
 const schema = (s: z.ZodType) =>
   z.toJSONSchema(s, { io: "input", unrepresentable: "any" });
 const str = z.string(),
@@ -102,7 +108,13 @@ function endpoint(
         200: { description: summary, content: bodySchema(result) },
         default: {
           description: "Request failure",
-          content: bodySchema(z.object({ error: str })),
+          content: bodySchema(
+            z.object({
+              error: str,
+              code: z.enum(errorCodes),
+              blockers: z.array(z.enum(routeBlockers)).optional(),
+            }),
+          ),
         },
       },
     },

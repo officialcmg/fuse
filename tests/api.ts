@@ -12,6 +12,7 @@ const clock = Date.now;
 let offset = 0;
 Date.now = () => clock() + offset;
 const receiver = Keypair.random();
+let poolsUnavailable = true;
 let posts = 0,
   sequence = "43",
   included = false;
@@ -20,6 +21,23 @@ process.env.DATABASE_URL =
   "postgres://postgres:fuse-local@127.0.0.1:18574/postgres";
 globalThis.fetch = async (url, opts) => {
   const path = new URL(String(url)).pathname;
+  if (path === "/v2/exchange-rates")
+    return Response.json({
+      data: { rates: { USDC: "1", EURC: "1", XLM: "1", PYUSD: "1" } },
+    });
+  if (path === "/0/public/Ticker")
+    return Response.json({
+      result: Object.fromEntries(
+        ["USDCUSD", "ZEURZUSD", "XXLMZUSD", "PYUSDUSD"].map((k) => [
+          k,
+          { c: ["1"] },
+        ]),
+      ),
+    });
+  if (path.endsWith("/offers") || path.startsWith("/paths/"))
+    return Response.json({ _embedded: { records: [] } });
+  if (path.startsWith("/liquidity_pools/"))
+    return new Response(null, { status: poolsUnavailable ? 503 : 404 });
   if (path === "/")
     return Response.json({ network_passphrase: Networks.PUBLIC });
   if (path === "/ledgers")
@@ -105,6 +123,49 @@ try {
     receiveAsset: "USDC",
     receiveAmount: "5",
   };
+  const shortfall = await call(
+    "demo",
+    { ...simulation, receiveAmount: "100" },
+    422,
+  );
+  assert.equal(shortfall.code, "INSUFFICIENT_FUNDS");
+  assert.equal(typeof shortfall.error, "string");
+  assert.deepEqual(Object.keys(shortfall).sort(), ["code", "error"]);
+  assert.equal(
+    (
+      await call(
+        "demo",
+        {
+          ...simulation,
+          receiveAmount: "12",
+          balances: { ...simulation.balances, EURC: "0", PYUSD: "0" },
+        },
+        503,
+      )
+    ).code,
+    "SERVICE_UNAVAILABLE",
+  );
+  poolsUnavailable = false;
+  assert.equal(
+    (await call("demo", { ...simulation, receiveAmount: "12" }, 422)).code,
+    "NO_LIQUIDITY_FOUND",
+  );
+  assert.equal(
+    (await call("quotes", { ...intent, receiveAmount: "105" }, 422)).code,
+    "INSUFFICIENT_FUNDS",
+  );
+  assert.equal(
+    (await call("quotes", { ...intent, protect: { XLM: "99" } }, 422)).code,
+    "INSUFFICIENT_XLM",
+  );
+  assert.equal(
+    (await call("quotes", { ...intent, protect: { XLM: "98" } }, 422)).code,
+    "FUNDING_RESTRICTED",
+  );
+  assert.equal(
+    (await call("quotes", { ...intent, receiveAsset: "USDC" }, 422)).code,
+    "RECIPIENT_ASSET_DISABLED",
+  );
   const demo = await call("demo", simulation);
   assert.deepEqual(Object.keys(demo).sort(), [
     "expires",
@@ -153,7 +214,7 @@ try {
   );
   const { id, plan, hash } = await call("quotes", intent);
   sequence = "44";
-  await call("build", { id }, 422);
+  assert.equal((await call("build", { id }, 422)).code, "SEQUENCE_CHANGED");
   sequence = "43";
   const { xdr } = await call("build", { id });
   verify(xdr, plan, plan.intent);

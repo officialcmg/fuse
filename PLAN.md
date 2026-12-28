@@ -68,6 +68,8 @@ OpenAPI v1 covers assets, balances, capacity, quotes, unsigned builds, optional 
 
 ## Recovery and routing checks
 
+- [x] Distinguish proven funding shortfalls from funding restrictions and observed route blockers. Test price boundaries, missing liquidity, incomplete market data and mixed failures. Z3 checks the upper bound for one leg given the price guard and spendable input. It does not establish route availability or search completeness.
+
 - [x] Check sender room at quote and build, subtract buying liabilities, and enforce recipient capacity in both delivery modes. Test the exact boundary and one atomic unit below it.
 - [x] Round the slippage allowance down, enumerate actual operation fees, and try strict receive for the full demand and small residuals. Capacity remains indicative.
 - [x] Lease due reconciliation jobs in batches with bounded concurrency and backoff. Persist confirmed inclusion before fetching operation details. Report incomplete receipts explicitly and retry enrichment.

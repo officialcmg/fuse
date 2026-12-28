@@ -61,3 +61,23 @@ await prove(
   balance.sub(a).sub(fee).ge(reserve),
   "sat",
 );
+
+// For each conversion, use the same lower price guard as the router.
+// The two inequalities define the integer floor without a symbolic division.
+const inputRate = Int.const("inputRate"),
+  outputRate = Int.const("outputRate");
+const denominator = outputRate.mul(97),
+  budgetValue = usable.mul(inputRate).mul(100);
+await prove(
+  "Accepted leg cannot exceed optimistic funding bound",
+  [
+    inputRate.gt(0),
+    outputRate.gt(0),
+    n.gt(0),
+    n.le(usable),
+    n.mul(inputRate).mul(100).ge(a.mul(denominator)),
+    limit.mul(denominator).le(budgetValue),
+    limit.add(1).mul(denominator).gt(budgetValue),
+  ],
+  a.le(limit),
+);

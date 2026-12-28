@@ -63,7 +63,7 @@ export async function ledger(alternate = false) {
   const l = (await (alternate ? backup : query)("/ledgers?order=desc&limit=1"))
     ._embedded.records[0];
   const at = Math.floor(Date.parse(l.closed_at) / 1000);
-  check(now() - at <= 20 && at <= now() + 5, "Stale ledger.");
+  check(now() - at <= 20 && at <= now() + 5, "Stale ledger.", "STALE_LEDGER");
   return {
     ledger: l.sequence as number,
     at,
@@ -101,6 +101,7 @@ export async function account(address: string, sign = false) {
   check(
     a && a.account_id === address,
     "Account missing. Fund the Stellar account first.",
+    "ACCOUNT_NOT_FOUND",
   );
   if (sign)
     check(
@@ -110,6 +111,7 @@ export async function account(address: string, sign = false) {
           x.weight >= Math.max(1, a.thresholds.med_threshold),
       ),
       "A single master signer is required.",
+      "UNSUPPORTED_SIGNER",
     );
   return a;
 }
@@ -132,6 +134,7 @@ export async function noOffers(address: string) {
   check(
     a._embedded.records.length === 0,
     "Close open offers before converting to prevent self-crossing.",
+    "OPEN_OFFERS",
   );
 }
 function fraction(x: string) {
@@ -154,12 +157,14 @@ export function references(r: any, k: any) {
     check(
       usd > 0n && other * 100n >= usd * 98n && other * 100n <= usd * 102n,
       "Price providers disagree.",
+      "PRICE_DISAGREEMENT",
     );
     if (c === "USDC" || c === "PYUSD")
       for (const v of [usd, other])
         check(
           v * 100n >= scale * 99n && v * 100n <= scale * 101n,
           "Stablecoin outside peg.",
+          "STABLECOIN_DEPEG",
         );
     return (usd + other) / 2n;
   });
@@ -256,7 +261,7 @@ async function reserves(
 export function paths(d: Coin, minLedger = 0): Lookup {
   // One reserve snapshot per pair per request. Build and relay use fresh lookups.
   const pools = new Map<Coin, Promise<Reserves | null>>();
-  return async (c, n, kind) => {
+  const lookup: Lookup = async (c, n, kind) => {
     const send = kind === "send",
       a = send ? c : d,
       b = send ? d : c,
@@ -319,6 +324,9 @@ export function paths(d: Coin, minLedger = 0): Lookup {
         pools.set(
           c,
           reserves(c, d, minLedger).catch(() => {
+            // A valid alternative may still work. Otherwise this is incomplete
+            // data, not evidence of a liquidity shortage.
+            lookup.incomplete = true;
             console.warn("Direct pool lookup unavailable");
             return null;
           }),
@@ -333,4 +341,5 @@ export function paths(d: Coin, minLedger = 0): Lookup {
         x.path.length - y.path.length,
     );
   };
+  return lookup;
 }

@@ -25,9 +25,61 @@ export const scale = 10000000n,
   max = 9223372036854775807n;
 export const min = (a: bigint, b: bigint) => (a < b ? a : b);
 export const positive = (a: bigint) => (a > 0n ? a : 0n);
-export class PaymentError extends Error {}
-export function check(ok: unknown, message: string): asserts ok {
-  if (!ok) throw new PaymentError(message);
+export const routeBlockers = [
+  "NO_LIQUIDITY_FOUND",
+  "PRICE_LIMIT",
+  "SPEND_LIMIT",
+  "MARKET_OVERLAP",
+] as const;
+export type RouteBlocker = (typeof routeBlockers)[number];
+export const errorCodes = [
+  ...routeBlockers,
+  "INSUFFICIENT_FUNDS",
+  "FUNDING_RESTRICTED",
+  "INSUFFICIENT_XLM",
+  "NO_SAFE_ROUTE",
+  "MEMO_REQUIRED",
+  "RECIPIENT_ASSET_DISABLED",
+  "RECIPIENT_CAPACITY",
+  "SENDER_ASSET_DISABLED",
+  "SENDER_CAPACITY",
+  "STALE_LEDGER",
+  "OPEN_OFFERS",
+  "ACCOUNT_NOT_FOUND",
+  "UNSUPPORTED_SIGNER",
+  "PRICE_DISAGREEMENT",
+  "STABLECOIN_DEPEG",
+  "BALANCE_CHANGED",
+  "FEE_CHANGED",
+  "SEQUENCE_CHANGED",
+  "ROUTE_CHANGED",
+  "QUOTE_EXPIRED",
+  "QUOTE_NOT_FOUND",
+  "PAYMENT_PENDING",
+  "PAYMENT_CHECK_FAILED",
+  "INVALID_REQUEST",
+  "INVALID_API_KEY",
+  "STATUS_NOT_FOUND",
+  "CONFLICT",
+  "RATE_LIMITED",
+  "SERVICE_UNAVAILABLE",
+] as const;
+export type ErrorCode = (typeof errorCodes)[number];
+export class PaymentError extends Error {
+  constructor(
+    message: string,
+    readonly code: ErrorCode = "PAYMENT_CHECK_FAILED",
+    readonly blockers?: RouteBlocker[],
+  ) {
+    super(message);
+  }
+}
+export function check(
+  ok: unknown,
+  message: string,
+  code?: ErrorCode,
+): asserts ok {
+  if (!ok) throw new PaymentError(message, code);
 }
 export function units(v: string) {
   check(
@@ -148,6 +200,7 @@ export function validate(
   check(
     Number.isSafeInteger(p.expires) && p.expires > now && p.expires <= now + 90,
     "Payment expired. Refresh the quote.",
+    "QUOTE_EXPIRED",
   );
   check(
     /^\d{1,6}$/.test(p.fee) && BigInt(p.fee) <= 50000n,

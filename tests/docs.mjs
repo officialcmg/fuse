@@ -45,6 +45,11 @@ try {
   }
   await page.goto(site + "/docs", { waitUntil: "networkidle" });
   await page.goto(site + "/docs/quotes");
+  await page
+    .locator("pre")
+    .filter({ hasText: "INSUFFICIENT_FUNDS" })
+    .first()
+    .waitFor();
   const blocker = page.locator("#no-safe-route");
   await blocker.waitFor();
   await page

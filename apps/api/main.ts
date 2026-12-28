@@ -82,7 +82,9 @@ app.addHook("onRequest", async (req, res) => {
     key.length <= 256 &&
     (await sql`update developers set requests=requests+1 where key_digest=${digest(key)} and enabled returning enabled`);
   if (!accepted || !accepted.length)
-    return res.status(401).send({ error: "Invalid developer key." });
+    return res
+      .status(401)
+      .send({ code: "INVALID_API_KEY", error: "Invalid developer key." });
   const client = "dev:" + digest(String(key));
   clients.set(req, client);
   await limit(client, 600);
@@ -102,32 +104,41 @@ app.addHook("onSend", async (req, res, payload) => {
   return payload;
 });
 app.setErrorHandler((e: any, req, res) => {
-  const code =
-    e.code === "23505"
-      ? 409
-      : e.statusCode === 429
-        ? 429
-        : e instanceof z.ZodError || e.statusCode === 400
-          ? 400
-          : e instanceof PaymentError
-            ? 422
-            : 503;
-  if (code === 503)
-    console.error("Request unavailable", req.routeOptions.url, e.name);
-  if (code === 503 || code === 429)
-    res.header("Retry-After", String(e.retry ?? 2));
-  res.status(code).send({
-    error:
-      code === 409
-        ? "Another payment is pending. Check its hash."
-        : code === 429
-          ? "Slow down and retry shortly."
-          : code === 400
-            ? "Invalid request. Check amounts, memo and addresses."
-            : code === 422
-              ? e.message
-              : "Service unavailable. Check status before retrying.",
-  });
+  if (e instanceof PaymentError) {
+    return res
+      .status(422)
+      .send({
+        code: e.code,
+        error: e.message,
+        ...(e.blockers?.length ? { blockers: e.blockers } : {}),
+      });
+  }
+  if (e.code === "23505")
+    return res
+      .status(409)
+      .send({
+        code: "CONFLICT",
+        error: "Another payment is pending. Check its hash.",
+      });
+  if (e instanceof z.ZodError || e.statusCode === 400)
+    return res
+      .status(400)
+      .send({
+        code: "INVALID_REQUEST",
+        error: "Invalid request. Check amounts, memo and addresses.",
+      });
+  res.header("Retry-After", String(e.retry ?? 2));
+  if (e.statusCode === 429)
+    return res
+      .status(429)
+      .send({ code: "RATE_LIMITED", error: "Slow down and retry shortly." });
+  console.error("Request unavailable", req.routeOptions.url, e.name);
+  return res
+    .status(503)
+    .send({
+      code: "SERVICE_UNAVAILABLE",
+      error: "Service unavailable. Check status before retrying.",
+    });
 });
 app.get("/health/ready", async () => {
   await sql`select 1`;
@@ -249,7 +260,11 @@ app.post("/v1/quotes", costly, async (req) => {
   const hash = hex(build(p).hash());
   const outstanding =
     await sql`select id from payments where source=${p.intent.source} and status in ('pending','unknown')`;
-  check(!outstanding.length, "A payment is still pending on this account.");
+  check(
+    !outstanding.length,
+    "A payment is still pending on this account.",
+    "PAYMENT_PENDING",
+  );
   const [row] =
     await sql`insert into payments(id,source,expires,plan,hash) values
  (${randomUUID()},${p.intent.source},${p.expires},${sql.json(p)},${hash}) on conflict(hash) do update set hash=excluded.hash returning id,plan,status`;
@@ -267,7 +282,7 @@ const id = z.strictObject({ id: z.uuid() });
 const envelope = id.extend({ xdr: z.string().max(12000) });
 async function find(key: string) {
   const [row] = await sql`select * from payments where id=${key}`;
-  check(row, "Quote not found.");
+  check(row, "Quote not found.", "QUOTE_NOT_FOUND");
   return row;
 }
 async function fresh(p: Plan) {
@@ -277,7 +292,7 @@ async function fresh(p: Plan) {
       ? market(p.intent)
       : undefined,
   ]);
-  check(s.ledger >= p.ledger, "Stale ledger.");
+  check(s.ledger >= p.ledger, "Stale ledger.", "STALE_LEDGER");
   guard(p, s, r);
   await Promise.all(
     p.legs
@@ -296,10 +311,15 @@ async function fresh(p: Plan) {
               q.path.join() === l.path.join(),
           ),
           "Route changed. Request a new quote.",
+          "ROUTE_CHANGED",
         );
       }),
   );
-  check(p.expires > now() + 3, "Quote expired. Request a new quote.");
+  check(
+    p.expires > now() + 3,
+    "Quote expired. Request a new quote.",
+    "QUOTE_EXPIRED",
+  );
 }
 app.post("/v1/build", async (req) => {
   const row = await find(id.parse(req.body).id);
@@ -474,6 +494,7 @@ app.get("/v1/status/:hash", async (req, res) => {
   const [row] = await sql`select * from payments where hash=${hash}`;
   if (!row)
     return res.code(404).send({
+      code: "STATUS_NOT_FOUND",
       error: "Transaction record unavailable. Check Stellar by hash.",
     });
   return reconcile(row);

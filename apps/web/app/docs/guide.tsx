@@ -498,7 +498,7 @@ const { details, reserve, signers, xdr } = setup;`}
     name: "Quotes & routing",
     title: "Quotes and routing",
     words:
-      "POST /quotes maxSlippageBps exclude protect memoType basis points amounts delivery strict receive legs paths fee",
+      "INSUFFICIENT_FUNDS NO_LIQUIDITY_FOUND SPEND_LIMIT NO_SAFE_ROUTE FUNDING_RESTRICTED PRICE_LIMIT MARKET_OVERLAP INSUFFICIENT_XLM POST /quotes maxSlippageBps exclude protect memoType basis points amounts delivery strict receive legs paths fee",
     lead: "Specify exactly what the recipient should get. Fuse finds a combination of balances that can cover it within the sender’s limits.",
     sections: [
       block(
@@ -756,22 +756,73 @@ const { details, reserve, signers, xdr } = setup;`}
         "When balances cannot cover a payment",
         <>
           <p>
-            If the router cannot cover the full amount within the spending
-            limits, <code>POST /quotes</code> returns <code>422</code> with an
-            error instead of a payment ID. For example, requesting 100 USDC from
-            a wallet holding only 1 USDC and 1 XLM can return this response.
+            If Fuse can establish that even the best price it accepts cannot
+            cover the amount, <code>POST /quotes</code> and{" "}
+            <code>POST /demo</code> return <code>422</code> with this body. No
+            payment is created.
           </p>
           <Code
             data={{
+              code: "INSUFFICIENT_FUNDS",
               error:
-                "No safe route. Check available balances, price limits or try a smaller payment.",
+                "Spendable balances cannot cover this amount within Fuse’s price limits. Add funds or try a smaller payment.",
             }}
           />
           <p>
-            The same message can mean limited liquidity, protected balances or a
-            price limit. Other payment checks also return <code>422</code>. Show
-            the reason and avoid matching on the exact wording.
+            Branch on <code>code</code>. Display <code>error</code> to the user.
+            Other <code>422</code> responses can have different causes.
           </p>
+          <Table
+            head={["Code", "What to do"]}
+            rows={[
+              [
+                <code>INSUFFICIENT_FUNDS</code>,
+                "Add funds or request less. Even an optimistic estimate after reserves and the minimum fee falls short.",
+              ],
+              [
+                <code>FUNDING_RESTRICTED</code>,
+                "Review excluded assets and protected balances. Changing these settings may help, but a new quote is still required.",
+              ],
+              [
+                <code>INSUFFICIENT_XLM</code>,
+                "Leave enough XLM for fees after reserves and protected amounts.",
+              ],
+              [
+                <code>NO_LIQUIDITY_FOUND</code>,
+                "The amounts checked returned no supported paths. Try a smaller amount or check again later.",
+              ],
+              [
+                <code>PRICE_LIMIT</code>,
+                "The conversion price or maximum spend falls outside the reference price range. Try a different asset or wait.",
+              ],
+              [
+                <code>SPEND_LIMIT</code>,
+                "The quoted maximum exceeds an available input balance. Review funding limits or request less.",
+              ],
+              [
+                <code>MARKET_OVERLAP</code>,
+                "The split requires reusing a market. Try a different mix of assets.",
+              ],
+              [
+                <code>NO_SAFE_ROUTE</code>,
+                "The search could not isolate one cause. Inspect blockers when present.",
+              ],
+            ]}
+          />
+          <p>
+            A failed search describes the routes checked. It cannot rule out
+            every possible split. For mixed failures, <code>blockers</code>{" "}
+            lists observed reasons in no particular order. For example, some
+            quotes exceeded a balance and others would reuse a market.
+          </p>
+          <Code
+            data={{
+              code: "NO_SAFE_ROUTE",
+              error:
+                "No safe route. Check available balances, price limits or try a smaller payment.",
+              blockers: ["SPEND_LIMIT", "MARKET_OVERLAP"],
+            }}
+          />
           <p>
             Offer to <a href="#capacity">estimate capacity</a>, change the
             funding settings or let the user enter a smaller amount. Request a
@@ -1271,11 +1322,17 @@ const response = await fetch("${base}/assets", {
         "HTTP errors",
         <>
           <p>
-            Fuse returns a JSON error message. Use the HTTP status to choose a
-            recovery path. Messages can change.
+            Use the HTTP status and the machine-readable <code>code</code> to
+            choose a recovery path. The human-readable <code>error</code> can
+            change. The{" "}
+            <a href="https://api.fuse.chrismg.dev/openapi.json">
+              OpenAPI schema
+            </a>{" "}
+            lists the codes. Handle unknown values using the HTTP status.
           </p>
           <Code
             data={{
+              code: "INVALID_REQUEST",
               error: "Invalid request. Check amounts, memo and addresses.",
             }}
           />
@@ -1322,21 +1379,32 @@ const response = await fetch("${base}/assets", {
         <>
           <ul>
             <li>
-              <b>No safe route.</b> Check spendable balances, fees, exclusions
-              and receiving room. Liquidity can change. See the{" "}
+              <b>Routing.</b> Check spendable balances, fees, exclusions and
+              receiving room. Liquidity can change. See the{" "}
               <a href="/docs/quotes#no-safe-route">
                 quote response and recovery steps
               </a>
               .
             </li>
             <li>
-              <b>Open offers.</b> Fuse blocks conversions when the sender has
-              open offers to avoid trading against their own orders. Never
+              <code>MEMO_REQUIRED</code>. Ask the recipient for the required
+              memo before quoting.
+            </li>
+            <li>
+              <code>RECIPIENT_CAPACITY</code> or <code>SENDER_CAPACITY</code>.
+              Check the trustline limit and buying liabilities. In{" "}
+              <code>single</code> mode the sender needs room for converted funds
+              before delivery.
+            </li>
+            <li>
+              <code>OPEN_OFFERS</code>. Fuse blocks conversions when the sender
+              has open offers to avoid trading against their own orders. Never
               cancel them automatically.
             </li>
             <li>
-              <b>Trustline missing.</b> Check the asset issuer and authorization
-              on the correct account. See{" "}
+              <code>RECIPIENT_ASSET_DISABLED</code> or{" "}
+              <code>SENDER_ASSET_DISABLED</code>. Check the asset issuer and
+              authorization on the correct account. See{" "}
               <a href="/docs/assets">assets and trustlines</a>.
             </li>
             <li>

@@ -394,3 +394,98 @@ test("a budget-weighted split leaves room for two independent but dearer paths",
   guard(p, s, rates);
   verify(build(p).toXDR(), p, i);
 });
+
+test("funding bounds distinguish restricted balances from a proven shortfall", async () => {
+  const s = snapshot();
+  const i = { ...intent, receiveAmount: "10", maxSlippageBps: 0 };
+  s.funds.USDC.free = 0n;
+  s.funds.XLM.free = s.fee * 2n;
+  s.funds.PYUSD.free = 0n;
+  s.funds.EURC.free = units("9.7");
+  await assert.rejects(
+    plan(s, {
+      ...i,
+      mode: "direct",
+      exclude: ["XLM", "EURC"],
+      receiveAmount: "100",
+    }),
+    { code: "INSUFFICIENT_FUNDS" },
+  );
+  const favorable = () =>
+    route(
+      s,
+      { ...i, exclude: ["XLM"] },
+      async () => rates,
+      async (_, n) => [{ cost: units("9.7"), out: n, path: [] }],
+    );
+  // A valid rate at the exact 97% boundary can fund more than face value.
+  assert.equal(((await favorable()) as Plan).legs[0].output, fmt(units("10")));
+  s.funds.EURC.free--;
+  s.funds.XLM.free = s.fee;
+  await assert.rejects(plan(s, i), { code: "INSUFFICIENT_XLM" });
+  await assert.rejects(
+    route(
+      s,
+      { ...i, mode: "direct" },
+      async () => rates,
+      async () => {
+        throw Error("unnecessary market lookup");
+      },
+    ),
+    { code: "INSUFFICIENT_FUNDS" },
+  );
+  await assert.rejects(
+    plan(snapshot(), { ...intent, protect: { EURC: "9" } }),
+    { code: "FUNDING_RESTRICTED" },
+  );
+  await assert.rejects(
+    plan(snapshot(), { ...intent, exclude: ["EURC", "PYUSD"] }),
+    { code: "FUNDING_RESTRICTED" },
+  );
+  await assert.rejects(plan(snapshot(), { ...intent, receiveAmount: "45" }), {
+    code: "INSUFFICIENT_FUNDS",
+  });
+});
+test("quote rejection codes describe observed routes, including mixed failures", async () => {
+  const s = snapshot();
+  const i = {
+    ...intent,
+    receiveAmount: "13",
+    exclude: ["XLM", "PYUSD"] as typeof intent.exclude,
+  };
+  const run = (cost: string) =>
+    route(
+      s,
+      i,
+      async () => rates,
+      async (_, n) => (cost ? [{ cost: units(cost), out: n, path: [] }] : []),
+    );
+  await assert.rejects(run(""), { code: "NO_LIQUIDITY_FOUND" });
+  await assert.rejects(run("10.31"), { code: "PRICE_LIMIT" });
+  await assert.rejects(run("10"), { code: "SPEND_LIMIT" });
+  await assert.rejects(
+    route(
+      s,
+      { ...i, exclude: ["PYUSD"] },
+      async () => rates,
+      async (c, n) => (c === "XLM" ? [] : [{ cost: 2n * n, out: n, path: [] }]),
+    ),
+    { code: "NO_SAFE_ROUTE", blockers: ["NO_LIQUIDITY_FOUND", "PRICE_LIMIT"] },
+  );
+  await assert.rejects(
+    route(
+      s,
+      i,
+      async () => rates,
+      async () => {
+        throw Error("upstream timeout");
+      },
+    ),
+    /upstream timeout/,
+  );
+  s.recipient.USDC.enabled = false;
+  await assert.rejects(plan(s), { code: "RECIPIENT_ASSET_DISABLED" });
+  s.recipient.USDC.enabled = true;
+  s.recipient.USDC.room = 1n;
+  await assert.rejects(plan(s), { code: "RECIPIENT_CAPACITY" });
+});

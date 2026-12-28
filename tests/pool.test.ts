@@ -114,8 +114,13 @@ test("independent direct pool resolves a shared market only with fresh, pinned r
     });
   });
   const run = () => route(snapshot, intent, async () => rates, paths("XLM", 9));
-  for (mode of ["missing", "issuer", "stale"])
-    await assert.rejects(run(), /No safe route/);
+  mode = "missing";
+  await assert.rejects(run(), {
+    code: "NO_SAFE_ROUTE",
+    blockers: ["SPEND_LIMIT", "MARKET_OVERLAP"],
+  });
+  for (mode of ["issuer", "stale"])
+    await assert.rejects(run(), /Market data incomplete/);
   mode = "ready";
   reads = 0;
   const p = await run();

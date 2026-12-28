@@ -3,6 +3,9 @@ import {
   type Intent,
   type Leg,
   type Plan,
+  PaymentError,
+  type RouteBlocker,
+  routeBlockers,
   coins,
   base,
   units,
@@ -28,11 +31,11 @@ export type Snapshot = {
 };
 export type Rates = Record<Coin, bigint>;
 export type Route = { cost: bigint; out: bigint; path: Coin[] };
-export type Lookup = (
+export type Lookup = ((
   coin: Coin,
   n: bigint,
   kind: "send" | "receive",
-) => Promise<Route[]>;
+) => Promise<Route[]>) & { incomplete?: boolean };
 export const now = () => Math.floor(Date.now() / 1000);
 export function table<T>(get: (c: Coin) => T) {
   return Object.fromEntries(coins.map((c) => [c, get(c)])) as Record<Coin, T>;
@@ -54,18 +57,22 @@ export function preflight(s: Snapshot, i: Intent) {
   check(
     !s.required || i.memo !== "" || i.destination !== base(i.destination),
     "Recipient requires a memo.",
+    "MEMO_REQUIRED",
   );
   check(
     s.recipient[d].enabled,
     "Recipient must enable " + d + " or choose another asset.",
+    "RECIPIENT_ASSET_DISABLED",
   );
   check(
     s.recipient[d].room >= amount,
     "Recipient has insufficient receiving capacity.",
+    "RECIPIENT_CAPACITY",
   );
   check(
     s.funds.XLM.free >= s.fee + units(i.protect.XLM ?? "0"),
     "Insufficient XLM for the fee and reserve.",
+    "INSUFFICIENT_XLM",
   );
   if (i.mode === "single") {
     check(
@@ -73,10 +80,12 @@ export function preflight(s: Snapshot, i: Intent) {
       "Enable " +
         d +
         " in your wallet and refresh, or choose direct delivery for a compatible recipient.",
+      "SENDER_ASSET_DISABLED",
     );
     check(
       s.funds[d].room >= positive(amount - spendable(s, i)[d]),
       "Insufficient temporary receiving capacity.",
+      "SENDER_CAPACITY",
     );
   }
 }
@@ -96,6 +105,7 @@ export function guard(p: Plan, s: Snapshot, rates?: Rates) {
             ),
         ),
     "Network fee changed.",
+    "FEE_CHANGED",
   );
   if (i.mode === "single")
     check(
@@ -106,31 +116,87 @@ export function guard(p: Plan, s: Snapshot, rates?: Rates) {
           0n,
         ),
       "Insufficient temporary receiving capacity.",
+      "SENDER_CAPACITY",
     );
-  check(s.sequence === p.sequence, "Account sequence changed. Refresh quote.");
+  check(
+    s.sequence === p.sequence,
+    "Account sequence changed. Refresh quote.",
+    "SEQUENCE_CHANGED",
+  );
   check(
     s.funds.XLM.free >= fee + units(i.protect.XLM ?? "0"),
     "Not enough XLM for fees.",
+    "INSUFFICIENT_XLM",
   );
   for (const l of p.legs) {
     const free = spendable(s, i, 0)[l.coin];
     check(
       units(l.cap) <= free - (l.coin === "XLM" ? fee : 0n),
       "Funds changed. Request a new quote.",
+      "BALANCE_CHANGED",
     );
     if (l.coin !== i.receiveAsset)
       check(
         rates &&
           sane(rates, l.coin, i.receiveAsset, units(l.cap), units(l.output)),
         "Price outside safety limits.",
+        "PRICE_LIMIT",
       );
   }
-  check(now() - s.at <= 20, "Stale ledger.");
+  check(now() - s.at <= 20, "Stale ledger.", "STALE_LEDGER");
+}
+const minPricePercent = 97n;
+const reasons: Record<RouteBlocker, string> = {
+  NO_LIQUIDITY_FOUND:
+    "No supported liquidity was found for the amounts checked. Try a smaller amount or request a new quote later.",
+  PRICE_LIMIT:
+    "The quoted conversion falls outside Fuse’s price limits. Try another funding asset or check again later.",
+  SPEND_LIMIT:
+    "The quoted swap maximum exceeds a spendable balance. Review your funding settings or try a smaller payment.",
+  MARKET_OVERLAP:
+    "The routes checked would reuse the same market. Try a different mix of funding assets.",
+};
+// An upper bound, never a quote. Even at the best price allowed by sane(),
+// cost * inputRate * 100 must cover output * outputRate * minPricePercent.
+// Ignoring slippage, depth and additional fees can only overestimate output.
+function checkFunding(s: Snapshot, i: Intent, r?: Rates) {
+  const d = i.receiveAsset,
+    due = units(i.receiveAmount);
+  const upper = (intent: Intent) => {
+    const free = spendable(s, intent);
+    // If no conversion is possible we can diagnose a shortfall without prices.
+    if (!r)
+      return coins.some((c) => c !== d && free[c] > 0n) ? undefined : free[d];
+    return coins.reduce(
+      (sum, c) =>
+        sum +
+        (c === d
+          ? free[c]
+          : (free[c] * r[c] * 100n) / (minPricePercent * r[d])),
+      0n,
+    );
+  };
+  const selected = upper(i);
+  if (selected === undefined || selected >= due) return;
+  const unrestricted =
+    i.exclude.length || Object.keys(i.protect).length
+      ? upper({ ...i, protect: {}, exclude: [] })
+      : selected;
+  if (unrestricted === undefined) return;
+  if (unrestricted >= due)
+    throw new PaymentError(
+      "The selected balances cannot cover this payment. Review excluded assets and amounts set aside.",
+      "FUNDING_RESTRICTED",
+    );
+  throw new PaymentError(
+    "Spendable balances cannot cover this amount within Fuse’s price limits. Add funds or try a smaller payment.",
+    "INSUFFICIENT_FUNDS",
+  );
 }
 export function sane(r: Rates, c: Coin, d: Coin, cost: bigint, out: bigint) {
   const a = cost * r[c] * 100n,
     b = out * r[d];
-  return cost > 0n && out > 0n && a >= b * 97n && a <= b * 103n;
+  return cost > 0n && out > 0n && a >= b * minPricePercent && a <= b * 103n;
 }
 // The route class and user limit are hard ceilings. Freeze the selected tolerance in XDR.
 const observations: { at: number; rates: Rates }[] = [];
@@ -211,7 +277,16 @@ export async function route(
         bps: 0,
       },
     ]);
+  if (!capacity && i.mode === "single")
+    check(
+      s.funds.XLM.free >= 2n * s.fee + units(i.protect.XLM ?? "0"),
+      "Insufficient XLM for the swap and final payment fees. Leave more XLM available.",
+      "INSUFFICIENT_XLM",
+    );
+  if (!capacity) checkFunding(s, i);
   const r = await prices();
+  if (!capacity) checkFunding(s, i, r);
+  const rejected = new Set<RouteBlocker>();
   const memo = new Map<string, Promise<Route[]>>();
   const fetchRoutes: Lookup = (c, n, kind) => {
     const key = c + kind + n;
@@ -394,15 +469,16 @@ export async function route(
         return;
       }
       const [{ c, n }, ...rest] = a;
-      for (const q of quotes.get(c + n) ?? []) {
+      const options = quotes.get(c + n) ?? [];
+      if (!options.length) rejected.add("NO_LIQUIDITY_FOUND");
+      for (const q of options) {
         const path = [c, ...q.path, d],
           pairs = edges(path);
-        if (
-          pairs.some((k) => used.includes(k)) ||
-          q.out !== n ||
-          !sane(r, c, d, q.cost, n)
-        )
+        if (q.out !== n) continue;
+        if (!sane(r, c, d, q.cost, n)) {
+          rejected.add("PRICE_LIMIT");
           continue;
+        }
         const impact = Math.abs(
           Number(((q.cost * r[c] - n * r[d]) * 10000n) / (n * r[d])),
         );
@@ -414,7 +490,18 @@ export async function route(
           now() - s.at,
         );
         const cap = ceiling(q.cost, bps);
-        if (cap > free[c] || !sane(r, c, d, cap, n)) continue;
+        if (!sane(r, c, d, cap, n)) {
+          rejected.add("PRICE_LIMIT");
+          continue;
+        }
+        if (cap > free[c]) {
+          rejected.add("SPEND_LIMIT");
+          continue;
+        }
+        if (pairs.some((k) => used.includes(k))) {
+          rejected.add("MARKET_OVERLAP");
+          continue;
+        }
         const leg = {
           coin: c,
           path: q.path,
@@ -449,9 +536,17 @@ export async function route(
         ? 1
         : a.legs.length - b.legs.length,
   )[0];
-  check(
-    best,
-    "No safe route. Check available balances, price limits or try a smaller payment.",
-  );
+  if (!best) {
+    if (lookup.incomplete) throw Error("Market data incomplete.");
+    check(now() - s.at <= 20, "Stale ledger.", "STALE_LEDGER");
+    const blockers = routeBlockers.filter((code) => rejected.has(code));
+    if (blockers.length === 1)
+      throw new PaymentError(reasons[blockers[0]], blockers[0]);
+    throw new PaymentError(
+      "No safe route. Check available balances, price limits or try a smaller payment.",
+      "NO_SAFE_ROUTE",
+      blockers,
+    );
+  }
   return finish(best.legs, r);
 }

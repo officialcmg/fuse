@@ -57,7 +57,7 @@ curl -sS https://api.fuse.chrismg.dev/v1/demo \
 
 Read `legs[].estimate` and `legs[].cap` in the input asset, and `legs[].output` in the recipient asset. Amounts are decimal strings. The preview accepts up to six whole digits and seven decimal places, with 24 requests per minute per IP. It returns no payment ID or XDR.
 
-For real payments follow the [integration guide](https://fuse.chrismg.dev/docs/quickstart). A quote can return [HTTP 422 when no safe route is available](https://fuse.chrismg.dev/docs/quotes#no-safe-route). After submission, track the original hash before considering any replacement.
+For real payments follow the [integration guide](https://fuse.chrismg.dev/docs/quickstart). A quote can return [HTTP 422 when no safe route is available](https://fuse.chrismg.dev/docs/quotes#no-safe-route). Use the response `code` to distinguish a proven shortfall (`INSUFFICIENT_FUNDS`) from missing paths (`NO_LIQUIDITY_FOUND`) or a mix of constraints (`NO_SAFE_ROUTE` with optional `blockers`). After submission, track the original hash before considering any replacement.
 
 ## Explore the code
 

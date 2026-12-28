@@ -74,7 +74,7 @@ export default function Demo() {
           setError(
             e.name === "TimeoutError" ||
               e instanceof TypeError ||
-              e.message.startsWith("Service unavailable")
+              e.code === "SERVICE_UNAVAILABLE"
               ? "Live quotes are unavailable. Try again shortly."
               : e.message,
           );

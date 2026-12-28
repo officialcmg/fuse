@@ -36,7 +36,7 @@ import {
 import { connect, sign, names, type Connected } from "../wallet";
 import { Logo, Token, Flow } from "../ui";
 
-import { api } from "../api";
+import { api, ApiError } from "../api";
 const short = (s: string) => s.slice(0, 6) + "…" + s.slice(-5);
 const trim = (s: string) => s.replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "");
 type Balance = { coin: Coin; available: string; enabled: boolean };
@@ -102,6 +102,7 @@ export default function Home() {
     [modal, setModal] = useState(""),
     [busy, setBusy] = useState(""),
     [error, setError] = useState(""),
+    [errorCode, setErrorCode] = useState<ApiError["code"]>(),
     [connected, setConnected] = useState<Connected>(),
     [balances, setBalances] = useState<Balance[]>([]),
     [amount, setAmount] = useState("20.00"),
@@ -258,10 +259,12 @@ export default function Home() {
   async function run(label: string, fn: () => Promise<void>) {
     if (busy) return;
     setError("");
+    setErrorCode(undefined);
     setBusy(label);
     try {
       await fn();
     } catch (e) {
+      if (e instanceof ApiError) setErrorCode(e.code);
       setError(
         e instanceof Error
           ? e.message
@@ -579,9 +582,10 @@ export default function Home() {
                   before exclusions. Payable capacity depends on liquidity.
                 </p>
               )}
-              {error.startsWith("Recipient") &&
-                coin !== "XLM" &&
-                !error.includes("memo") && (
+              {error &&
+                (errorCode === "RECIPIENT_ASSET_DISABLED" ||
+                  errorCode === "RECIPIENT_CAPACITY") &&
+                coin !== "XLM" && (
                   <button
                     className="option"
                     onClick={() => {
