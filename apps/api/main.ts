@@ -148,6 +148,7 @@ app.get("/v1/balances/:source", async (req) => {
     balances: coins.map((coin) => ({
       coin,
       enabled: b[coin].enabled,
+      balance: fmt(b[coin].balance ?? b[coin].free),
       available: fmt(b[coin].free),
       room: fmt(b[coin].room),
     })),

@@ -34,6 +34,7 @@ export const routeBlockers = [
 export type RouteBlocker = (typeof routeBlockers)[number];
 export const errorCodes = [
   ...routeBlockers,
+  "TARGET_ALREADY_MET",
   "INSUFFICIENT_FUNDS",
   "FUNDING_RESTRICTED",
   "INSUFFICIENT_XLM",
@@ -155,12 +156,11 @@ export const input = z
         StrKey.isValidMed25519PublicKey(i.destination)) &&
       (i.source !== base(i.destination) ||
         (i.source === i.destination &&
-          i.mode === "direct" &&
-          i.exclude.includes(i.receiveAsset))) &&
+          (i.mode === "single" || i.exclude.includes(i.receiveAsset)))) &&
       !Object.values(issuers).some(
         (a) => a === i.source || a === base(i.destination),
       ),
-    "For your own G address, use direct mode and exclude the receive asset. Issuer addresses are unsupported.",
+    "For your own G address, use single mode for a final balance. Issuer addresses are unsupported.",
   )
   .refine(
     (i) =>
@@ -170,6 +170,8 @@ export const input = z
     "Invalid memo ID.",
   );
 export type Intent = z.infer<typeof input>;
+export const targetsBalance = (i: Intent) =>
+  i.mode === "single" && i.source === i.destination;
 export type Leg = {
   coin: Coin;
   estimate: string;
@@ -179,6 +181,7 @@ export type Leg = {
   bps: number;
 };
 export type Plan = {
+  startingBalance?: string;
   intent: Intent;
   legs: Leg[];
   fee: string;
@@ -202,8 +205,7 @@ export function validate(
   if (base(i.destination) === i.source)
     check(
       i.destination === i.source &&
-        i.mode === "direct" &&
-        i.exclude.includes(out),
+        (targetsBalance(i) || i.exclude.includes(out)),
       "Self-transfers must convert other assets only.",
     );
   check(canonical(p.intent) === canonical(i), "Payment details changed.");
@@ -219,10 +221,23 @@ export function validate(
   check(p.legs.length > 0 && p.legs.length <= 4, "Invalid source count.");
   const used = new Set(),
     markets = new Set();
-  let total = 0n;
+  const target = targetsBalance(i);
+  check(
+    target === (p.startingBalance !== undefined),
+    "Unexpected starting balance.",
+  );
+  const start = units(p.startingBalance ?? "0");
+  if (target)
+    check(
+      units(i.receiveAmount) > start,
+      "Target must exceed the current balance.",
+      "TARGET_ALREADY_MET",
+    );
+  let total = start;
   for (const l of p.legs) {
     check(
       coins.includes(l.coin) &&
+        !(target && l.coin === out) &&
         !i.exclude.includes(l.coin) &&
         !used.has(l.coin),
       "Unexpected funding asset.",
@@ -259,7 +274,11 @@ export function validate(
     }
     total += dest;
   }
-  check(total === units(i.receiveAmount), "Output mismatch.");
+  check(
+    total ===
+      units(i.receiveAmount) + (target && out === "XLM" ? BigInt(p.fee) : 0n),
+    "Output mismatch.",
+  );
 }
 export function note(i: Intent) {
   return i.memoType === "id"
@@ -274,7 +293,8 @@ export function build(p: Plan, networkPassphrase: string = Networks.PUBLIC) {
   const ops =
     p.legs.filter((l) => l.coin !== i.receiveAsset).length +
     Number(
-      i.mode === "single" || p.legs.some((l) => l.coin === i.receiveAsset),
+      (i.mode === "single" && !targetsBalance(i)) ||
+        p.legs.some((l) => l.coin === i.receiveAsset),
     );
   const b = new TransactionBuilder(new Account(i.source, p.sequence), {
     networkPassphrase,
@@ -303,7 +323,7 @@ export function build(p: Plan, networkPassphrase: string = Networks.PUBLIC) {
         }),
       );
   }
-  if (i.mode === "single")
+  if (i.mode === "single" && !targetsBalance(i))
     b.addOperation(
       Operation.payment({
         asset: asset(i.receiveAsset),
@@ -369,7 +389,7 @@ export function verify(
       "Unexpected conversion.",
     );
   }
-  if (i.mode === "single") payment(i.receiveAmount);
+  if (i.mode === "single" && !targetsBalance(i)) payment(i.receiveAmount);
   check(idx === t.operations.length, "Additional operation refused.");
   check(
     t.signatures.length === Number(signed) &&
@@ -501,7 +521,7 @@ export function actualDebits(
     }
     return { coin: l.coin, amount, estimate: l.estimate, cap: l.cap };
   });
-  if (plan.intent.mode === "single") {
+  if (plan.intent.mode === "single" && !targetsBalance(plan.intent)) {
     const final = ops[index++];
     check(
       final &&

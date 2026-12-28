@@ -1,7 +1,7 @@
 // Isolated HTTP test. All external fetch calls terminate in this process.
 import { Keypair, Networks, TransactionBuilder } from "@stellar/stellar-sdk";
 import assert from "node:assert/strict";
-import { verify } from "@fuse/core";
+import { issuers, verify } from "@fuse/core";
 import { createRequire } from "node:module";
 import { now } from "../apps/api/router.ts";
 const key = Keypair.random(),
@@ -11,6 +11,7 @@ const request = globalThis.fetch;
 const clock = Date.now;
 let offset = 0;
 Date.now = () => clock() + offset;
+const selfAccount = Keypair.random().publicKey();
 const receiver = Keypair.random();
 let poolsUnavailable = true;
 let posts = 0,
@@ -34,6 +35,30 @@ globalThis.fetch = async (url, opts) => {
         ]),
       ),
     });
+  if (path.startsWith("/paths/")) {
+    const q = new URL(String(url)).searchParams;
+    if (
+      q.get("destination_asset_code") === "EURC" ||
+      q.get("destination_assets")?.startsWith("EURC:")
+    ) {
+      const n = q.get("destination_amount") ?? q.get("source_amount");
+      return Response.json({
+        _embedded: {
+          records: [
+            {
+              source_asset_type: "native",
+              source_amount: n,
+              destination_amount: n,
+              destination_asset_type: "credit_alphanum4",
+              destination_asset_code: "EURC",
+              destination_asset_issuer: issuers.EURC,
+              path: [],
+            },
+          ],
+        },
+      });
+    }
+  }
   if (path.endsWith("/offers") || path.startsWith("/paths/"))
     return Response.json({ _embedded: { records: [] } });
   if (path.startsWith("/liquidity_pools/"))
@@ -64,6 +89,20 @@ globalThis.fetch = async (url, opts) => {
       num_sponsored: 0,
       num_sponsoring: 0,
       balances: [
+        ...(address === selfAccount
+          ? [
+              {
+                asset_type: "credit_alphanum4",
+                asset_code: "EURC",
+                asset_issuer: issuers.EURC,
+                balance: "3",
+                limit: "10",
+                selling_liabilities: "0",
+                buying_liabilities: "0",
+                is_authorized: true,
+              },
+            ]
+          : []),
         {
           asset_type: "native",
           balance: "100",
@@ -127,6 +166,27 @@ try {
   assert.equal(maximum.plan.intent.receiveAmount, "98.9999000");
   assert.equal(maximum.plan.fee, "1000");
   assert.equal((await call("build", { id: maximum.id })).hash, maximum.hash);
+  const self = {
+    source: selfAccount,
+    destination: selfAccount,
+    receiveAsset: "EURC",
+    maxSlippageBps: 0,
+  };
+  const fixed = await call("quotes", { ...self, receiveAmount: "5" });
+  assert.equal(fixed.plan.startingBalance, "3.0000000");
+  assert.equal(fixed.plan.legs[0].output, "2.0000000");
+  const built = await call("build", { id: fixed.id });
+  assert.equal(
+    verify(built.xdr, fixed.plan, fixed.plan.intent).operations.length,
+    1,
+  );
+  const selfMax = await call("quotes/max", self);
+  assert.equal(selfMax.plan.intent.receiveAmount, "10.0000000");
+  assert.equal(selfMax.plan.legs[0].output, "7.0000000");
+  assert.equal(
+    (await call("quotes", { ...self, receiveAmount: "3" }, 422)).code,
+    "TARGET_ALREADY_MET",
+  );
   const simulation = {
     balances: { USDC: "8", XLM: "50", EURC: "5", PYUSD: "6" },
     receiveAsset: "USDC",

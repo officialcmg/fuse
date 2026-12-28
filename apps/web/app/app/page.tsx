@@ -40,7 +40,12 @@ import { Logo, Token, Flow } from "../ui";
 import { api, ApiError } from "../api";
 const short = (s: string) => s.slice(0, 6) + "…" + s.slice(-5);
 const trim = (s: string) => s.replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "");
-type Balance = { coin: Coin; available: string; enabled: boolean };
+type Balance = {
+  balance: string;
+  coin: Coin;
+  available: string;
+  enabled: boolean;
+};
 type Quote = {
   maximum?: boolean;
   previousAmount?: string;
@@ -342,9 +347,9 @@ export default function Home() {
       receiveAmount: value,
       memo,
       memoType,
-      mode: self ? "direct" : mode,
+      mode: self ? "single" : mode,
       protect,
-      exclude: self ? [...new Set([...exclude, coin])] : exclude,
+      exclude: self ? exclude.filter((c) => c !== coin) : exclude,
       maxSlippageBps: bps,
     });
     if (!parsed.success)
@@ -384,6 +389,12 @@ export default function Home() {
       });
     validate(q.plan, i);
     const latest = await api("balances/" + source);
+    if (self)
+      check(
+        latest.balances.find((b: Balance) => b.coin === i.receiveAsset)
+          ?.balance === q.plan.startingBalance,
+        "Your starting balance changed. Request a new quote.",
+      );
     const native = latest.balances.find((b: Balance) => b.coin === "XLM");
     check(
       native &&
@@ -506,16 +517,19 @@ export default function Home() {
     }
     await refresh(source).catch(() => {});
   }
-  const existing = balances.find(
-    (b) => b.coin === coin && b.enabled,
-  )?.available;
-  const active = balances.filter(
-    (b) =>
-      (!self || b.coin !== coin) &&
-      b.enabled &&
-      units(b.available) > 0n &&
-      !exclude.includes(b.coin),
-  );
+  const existing = balances.find((b) => b.coin === coin && b.enabled)?.balance;
+  const active = balances
+    .map((b) =>
+      self && b.coin === coin
+        ? { ...b, available: b.balance ?? b.available }
+        : b,
+    )
+    .filter(
+      (b) =>
+        b.enabled &&
+        units(b.available) > 0n &&
+        ((self && b.coin === coin) || !exclude.includes(b.coin)),
+    );
   const rows = connected
     ? active
     : [
@@ -649,9 +663,15 @@ export default function Home() {
             <>
               <div className="ticket">
                 <div className="labels">
-                  <span>{source ? "Available" : "Example balances"}</span>
+                  <span>
+                    {self
+                      ? "Balances"
+                      : source
+                        ? "Available"
+                        : "Example balances"}
+                  </span>
                   <label htmlFor="payment-amount">
-                    {self ? "You receive" : "Recipient receives"}
+                    {self ? "Final balance" : "Recipient receives"}
                   </label>
                 </div>
                 <div className="diagram">
@@ -793,14 +813,15 @@ export default function Home() {
               <p className="hint">
                 {self ? (
                   <>
-                    Only other assets fund this conversion.{" "}
                     {existing !== undefined && (
                       <>
-                        You have {trim(existing)} {coin} available.{" "}
+                        You already have {trim(existing)} {coin}.{" "}
                       </>
                     )}
-                    The amount above is added to your balance.
-                    {coin === "XLM" && " Network fees are deducted in XLM."}
+                    Enter your desired final balance. Fuse converts only the
+                    difference.
+                    {coin === "XLM" &&
+                      " Your target includes reserved XLM. A lower fee can leave you slightly above target."}
                   </>
                 ) : mode === "direct" ? (
                   "Multiple transfers · Only for compatible personal wallets."
@@ -1141,7 +1162,16 @@ export default function Home() {
                   Memo ({quote.intent.memoType}) · {quote.intent.memo}
                 </b>
               )}
-              <b>You send</b>
+              {self && (
+                <div className="review">
+                  <Token coin={coin} />
+                  <span>Already in your wallet</span>
+                  <span>
+                    {trim(quote.plan.startingBalance!)} {coin}
+                  </span>
+                </div>
+              )}
+              <b>{self ? "You convert" : "You send"}</b>
               {quote.plan.legs.map((l) => (
                 <div className="review" key={l.coin}>
                   <Token coin={l.coin} />
@@ -1157,24 +1187,23 @@ export default function Home() {
                 </div>
               ))}
               <b>
-                {self ? "You receive" : "Recipient receives"}{" "}
+                {self ? "Final balance" : "Recipient receives"}{" "}
                 {quote.intent.receiveAmount} {quote.intent.receiveAsset}
               </b>
               <p>
                 {self && (
                   <>
-                    Estimated available after conversion ·{" "}
+                    Added by swaps ·{" "}
                     {trim(
                       fmt(
-                        units(
-                          balances.find((b) => b.coin === coin)?.available ??
-                            "0",
-                        ) +
-                          units(quote.intent.receiveAmount) -
-                          (coin === "XLM" ? BigInt(quote.plan.fee) : 0n),
+                        quote.plan.legs.reduce(
+                          (sum, l) => sum + units(l.output),
+                          0n,
+                        ),
                       ),
                     )}{" "}
                     {coin}
+                    {coin === "XLM" && " before the network fee"}
                     <br />
                   </>
                 )}

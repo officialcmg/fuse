@@ -33,6 +33,11 @@ export const setupVerification = z.strictObject({
 });
 const setupResult = z.object({ reserve: str, signers: z.array(str) });
 const plan = z.object({
+  startingBalance: str
+    .optional()
+    .describe(
+      "Existing ledger balance for a single-mode self conversion. Only the difference is swapped, plus the fee limit for XLM.",
+    ),
   intent: input,
   legs: z.array(
     z.object({
@@ -143,7 +148,13 @@ export const openapi = {
         ledger: num,
         baseReserve: str,
         balances: z.array(
-          z.object({ coin, enabled: z.boolean(), available: str, room: str }),
+          z.object({
+            coin,
+            enabled: z.boolean(),
+            balance: str,
+            available: str,
+            room: str,
+          }),
         ),
       }),
       undefined,

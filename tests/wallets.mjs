@@ -65,6 +65,7 @@ try {
             balances: ["USDC", "XLM"].map((coin) => ({
               coin,
               available: "50",
+              balance: "50.0000000",
               enabled: scenario !== "setup" || reads > 1 || coin === "XLM",
             })),
           };
@@ -110,11 +111,12 @@ try {
           if (scenario === "self") {
             assert.equal(url.pathname, "/v1/quotes/max");
             assert(!("receiveAmount" in plan.intent));
-            plan.intent.receiveAmount = ["13", "12.5", "12"][maxCalls++];
-            plan.legs[1].output = plan.intent.receiveAmount;
+            plan.startingBalance = "50.0000000";
+            plan.legs[1].output = ["13", "12.5", "12"][maxCalls++];
+            plan.intent.receiveAmount = ["63", "62.5", "62"][maxCalls - 1];
             assert.equal(plan.intent.destination, source);
-            assert.equal(plan.intent.mode, "direct");
-            assert.deepEqual(plan.intent.exclude, ["USDC"]);
+            assert.equal(plan.intent.mode, "single");
+            assert.deepEqual(plan.intent.exclude, []);
             plan.legs.shift();
             plan.fee = "1000";
           }
@@ -338,7 +340,9 @@ try {
         await page.getByText("Send to my wallet").waitFor();
         await page.reload({ waitUntil: "networkidle" });
         await page.getByText("Send to my wallet").click();
-        await page.getByText(/You have 50 USDC available/).waitFor();
+        await page.getByText(/You already have 50 USDC/).waitFor();
+        await page.getByText("Final balance", { exact: true }).waitFor();
+        assert.equal(await page.locator(".tokens .token").count(), 2);
         assert.equal(await page.getByText("Estimate capacity").count(), 0);
         assert.equal(
           await page.getByLabel("Recipient address").inputValue(),
@@ -377,21 +381,19 @@ try {
         await amount.fill("");
         await page.getByRole("button", { name: "Max", exact: true }).click();
         await page.getByText("Max updates at review").waitFor();
-        assert.equal(await page.locator("#payment-amount").inputValue(), "13");
+        assert.equal(await page.locator("#payment-amount").inputValue(), "63");
         assert.equal(await page.locator("dialog[open]").count(), 0);
         assert.equal(approvals, 0);
         await page.getByText("Review payment", { exact: true }).click();
-        await page.getByText(/Max changed from 13 to 12.5 USDC/).waitFor();
+        await page.getByText(/Max changed from 63 to 62.5 USDC/).waitFor();
         await page.getByText("Sign and send").click();
-        await page.getByText(/Max changed from 12.5 to 12 USDC/).waitFor();
-        assert.equal(await page.locator("#payment-amount").inputValue(), "12");
+        await page.getByText(/Max changed from 62.5 to 62 USDC/).waitFor();
+        assert.equal(await page.locator("#payment-amount").inputValue(), "62");
         assert.equal(approvals, 0);
         assert.equal(submissions, 0);
       } else await page.getByText("Review payment", { exact: true }).click();
       if (scenario === "self")
-        await page
-          .getByText(/Estimated available after conversion · 62 USDC/)
-          .waitFor();
+        await page.getByText(/Added by swaps · 12 USDC/).waitFor();
       if (scenario === "setup")
         await page.getByText("Refresh and requote").click();
       await page.getByText("Sign and send").click();

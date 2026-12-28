@@ -11,6 +11,7 @@ import {
 } from "@stellar/stellar-sdk";
 import {
   input,
+  actualDebits,
   asset,
   build,
   fmt,
@@ -520,7 +521,7 @@ test("self conversion delivers only new output and never pays the existing balan
   verify(t.toXDR(), p, i);
   for (const bad of [
     { ...i, exclude: [] },
-    { ...i, mode: "single" as const },
+
     {
       ...i,
       destination: new MuxedAccount(new Account(source, "0"), "1").accountId(),
@@ -608,4 +609,108 @@ test("Max needs no market data for same-asset payments and enforces fee plus pro
   assert.equal(p.intent.receiveAmount, "8.9999000");
   s.funds.XLM.free = units("1");
   await assert.rejects(maximum(s, i, fail, fail), /fee/);
+});
+
+test("Final balance uses checkout swaps without the payment, existing debit or extra fee", async () => {
+  const s = snapshot();
+  const i = {
+    ...intent,
+    destination: source,
+    receiveAmount: "23",
+    exclude: [],
+    maxSlippageBps: 0,
+  };
+  s.funds.USDC.room = s.recipient.USDC.room = units("20");
+  const p = await plan(s, i);
+  assert.equal(p.startingBalance, "3.0000000");
+  assert.equal(p.fee, String(p.legs.length * 1000));
+  assert(p.legs.every((l) => l.coin !== "USDC"));
+  assert.equal(
+    p.legs.reduce((sum, l) => sum + units(l.output), 0n),
+    units("20"),
+  );
+  const t = build(p);
+  assert(
+    t.operations.every(
+      (o) => o.type === "pathPaymentStrictReceive" && o.destination === source,
+    ),
+  );
+  t.sign(key);
+  verify(t.toXDR(), p, i, true);
+  const ops = p.legs.map((l) => ({
+    asset: l.coin,
+    debit: l.estimate,
+    credit: l.output,
+    output: "USDC",
+  }));
+  assert.equal(actualDebits(p, ops).length, p.legs.length);
+  assert.throws(() =>
+    actualDebits(p, [
+      ...ops,
+      { asset: "USDC", output: "USDC", debit: "23", credit: "23" },
+    ]),
+  );
+  assert.throws(() => validate({ ...p, startingBalance: "2" }, i));
+  assert.throws(() => validate({ ...p, startingBalance: undefined }, i));
+  s.funds.USDC.free++;
+  assert.throws(() => guard(p, s, rates), /Starting balance changed/);
+  for (const amount of ["3", "2"]) {
+    await assert.rejects(plan(s, { ...i, receiveAmount: amount }), {
+      code: "TARGET_ALREADY_MET",
+    });
+  }
+});
+test("Self Max and capacity count existing output exactly once and limit only new credits", async () => {
+  const s = snapshot();
+  const i = input.parse({
+    ...intent,
+    destination: source,
+    exclude: [],
+    protect: { USDC: "2" },
+    maxSlippageBps: 0,
+  });
+  const lookup = async (_: unknown, n: bigint) => [
+    { out: n, cost: n, path: [] },
+  ];
+  const p = await maximum(s, i, async () => rates, lookup);
+  assert.equal(p.intent.receiveAmount, "32.9997000");
+  assert.equal(p.legs.length, 3);
+  assert.equal(p.fee, "3000");
+  verify(build(p).toXDR(), p, p.intent);
+  assert.equal(
+    await route(s, i, async () => rates, lookup, true),
+    p.intent.receiveAmount,
+  );
+  s.funds.USDC.room = s.recipient.USDC.room = units("2");
+  const clipped = await maximum(s, i, async () => rates, lookup);
+  assert.equal(clipped.intent.receiveAmount, "5.0000000");
+  assert.equal(clipped.legs[0].output, "2.0000000");
+  s.funds.USDC.free = 0n;
+  const empty = await maximum(s, i, async () => rates, lookup);
+  assert.equal(empty.startingBalance, "0.0000000");
+  assert.equal(empty.intent.receiveAmount, "2.0000000");
+});
+test("Self XLM targets count the reserve and subtract the operation fee ceiling", async () => {
+  const s = snapshot();
+  s.funds.XLM.balance = units("12.5");
+  const i = input.parse({
+    ...intent,
+    destination: source,
+    receiveAsset: "XLM",
+    receiveAmount: "14",
+    exclude: ["EURC", "PYUSD"],
+    maxSlippageBps: 0,
+  });
+  const p = await plan(s, i);
+  assert.equal(p.startingBalance, "12.5000000");
+  assert.equal(p.legs[0].output, "1.5001000");
+  verify(build(p).toXDR(), p, i);
+  const m = await maximum(
+    s,
+    i,
+    async () => rates,
+    async (_, n) => [{ cost: n, out: n, path: [] }],
+  );
+  assert.equal(m.intent.receiveAmount, "15.4999000");
+  verify(build(m).toXDR(), m, m.intent);
 });

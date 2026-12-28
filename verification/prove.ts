@@ -81,3 +81,8 @@ await prove(
   ],
   a.le(limit),
 );
+await prove(
+  "Self XLM target survives any fee up to the bid",
+  [fee.ge(0), a.ge(0), a.le(fee), b.eq(owed.sub(existing).add(fee))],
+  existing.add(b).sub(a).ge(owed),
+);

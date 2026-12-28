@@ -1,4 +1,5 @@
 import {
+  targetsBalance,
   type Coin,
   type Intent,
   type Leg,
@@ -18,7 +19,12 @@ import {
   max,
   validate,
 } from "@fuse/core";
-export type Book = { free: bigint; room: bigint; enabled: boolean };
+export type Book = {
+  balance?: bigint;
+  free: bigint;
+  room: bigint;
+  enabled: boolean;
+};
 export type Portfolio = Record<Coin, Book>;
 export type Snapshot = {
   funds: Portfolio;
@@ -51,9 +57,21 @@ export function spendable(s: Snapshot, i: Intent, ops = 1) {
         ),
   );
 }
+function starting(s: Snapshot, i: Intent) {
+  const b = s.funds[i.receiveAsset];
+  return targetsBalance(i) ? (b.balance ?? b.free) : 0n;
+}
+function feeInOutput(i: Intent, fee: bigint) {
+  return targetsBalance(i) && i.receiveAsset === "XLM" ? fee : 0n;
+}
 export function preflight(s: Snapshot, i: Intent) {
   const d = i.receiveAsset,
-    amount = units(i.receiveAmount);
+    amount = units(i.receiveAmount) - starting(s, i);
+  check(
+    amount > 0n,
+    "Choose a final balance above your existing balance.",
+    "TARGET_ALREADY_MET",
+  );
   check(
     !s.required || i.memo !== "" || i.destination !== base(i.destination),
     "Recipient requires a memo.",
@@ -83,7 +101,8 @@ export function preflight(s: Snapshot, i: Intent) {
       "SENDER_ASSET_DISABLED",
     );
     check(
-      s.funds[d].room >= positive(amount - spendable(s, i)[d]),
+      s.funds[d].room >=
+        (targetsBalance(i) ? amount : positive(amount - spendable(s, i)[d])),
       "Insufficient temporary receiving capacity.",
       "SENDER_CAPACITY",
     );
@@ -92,6 +111,12 @@ export function preflight(s: Snapshot, i: Intent) {
 export function guard(p: Plan, s: Snapshot, rates?: Rates) {
   const i = p.intent;
   validate(p, i);
+  if (targetsBalance(i))
+    check(
+      units(p.startingBalance!) === starting(s, i),
+      "Starting balance changed. Request a new quote.",
+      "BALANCE_CHANGED",
+    );
   preflight(s, i);
   const fee = BigInt(p.fee);
   check(
@@ -101,6 +126,7 @@ export function guard(p: Plan, s: Snapshot, rates?: Rates) {
           p.legs.length +
             Number(
               i.mode === "single" &&
+                !targetsBalance(i) &&
                 !p.legs.some((l) => l.coin === i.receiveAsset),
             ),
         ),
@@ -164,6 +190,7 @@ function checkFunding(s: Snapshot, i: Intent, r?: Rates) {
     due = units(i.receiveAmount);
   const upper = (intent: Intent) => {
     const free = spendable(s, intent);
+    if (targetsBalance(i)) free[d] = starting(s, i) - feeInOutput(i, s.fee);
     // If no conversion is possible we can diagnose a shortfall without prices.
     if (!r)
       return coins.some((c) => c !== d && free[c] > 0n) ? undefined : free[d];
@@ -264,12 +291,15 @@ export async function route(
 ) {
   const d = i.receiveAsset,
     due = units(i.receiveAmount);
+  const target = targetsBalance(i),
+    start = starting(s, i);
   if (!capacity) preflight(s, i);
   function finish(legs: Leg[], r?: Rates) {
     const ops =
       legs.length +
-      Number(i.mode === "single" && !legs.some((l) => l.coin === d));
+      Number(!target && i.mode === "single" && !legs.some((l) => l.coin === d));
     const p = {
+      ...(target ? { startingBalance: fmt(start) } : {}),
       intent: i,
       legs,
       sequence: s.sequence,
@@ -281,7 +311,7 @@ export async function route(
     guard(p, s, r);
     return p;
   }
-  if (!capacity && spendable(s, i, 1)[d] >= due)
+  if (!target && !capacity && spendable(s, i, 1)[d] >= due)
     return finish([
       {
         coin: d,
@@ -292,7 +322,7 @@ export async function route(
         bps: 0,
       },
     ]);
-  if (!capacity && i.mode === "single")
+  if (!target && !capacity && i.mode === "single")
     check(
       s.funds.XLM.free >= 2n * s.fee + units(i.protect.XLM ?? "0"),
       "Insufficient XLM for the swap and final payment fees. Leave more XLM available.",
@@ -317,9 +347,11 @@ export async function route(
     const free = spendable(s, i, count);
     const sources = coins.filter((c) => c !== d && free[c] > 0n);
     // A direct one-swap payment may fit when adding an existing balance costs another fee.
-    const swapOnly = i.mode === "direct" && count === 1;
-    const overhead = Number(i.mode === "single" || (!swapOnly && free[d] > 0n));
-    if (capacity && count === 1) indicative = free[d];
+    const swapOnly = target || (i.mode === "direct" && count === 1);
+    const overhead = Number(
+      !target && (i.mode === "single" || (!swapOnly && free[d] > 0n)),
+    );
+    if (capacity && count === 1) indicative = target ? start : free[d];
     if (count > sources.length + overhead) continue;
     const swaps = count - overhead;
     if (swaps < 1) continue;
@@ -336,7 +368,9 @@ export async function route(
           },
         ]
       : [];
-    const need = due - direct;
+    const need = capacity
+      ? 0n
+      : due - start - direct + feeInOutput(i, s.fee * BigInt(count));
     const caps =
       !capacity && swaps === 1
         ? []
@@ -379,7 +413,10 @@ export async function route(
       const room =
         i.mode === "single" ? (s.funds[d].enabled ? s.funds[d].room : 0n) : max;
       const estimate =
-        (swapOnly ? 0n : free[d]) + min(room, explore(0, [], swaps));
+        (swapOnly ? 0n : free[d]) +
+        min(room, explore(0, [], swaps)) +
+        start -
+        feeInOutput(i, s.fee * BigInt(count));
       if (estimate > indicative) indicative = estimate;
       continue;
     }
@@ -530,7 +567,7 @@ export async function route(
     return fmt(
       !s.recipient[d].enabled || now() - s.at > 20
         ? 0n
-        : min(s.recipient[d].room, indicative),
+        : min(s.recipient[d].room + start, indicative),
     );
   const usesOutput = (candidate: (typeof candidates)[number]) =>
     candidate.legs.some((l) => l.coin === d);
@@ -566,10 +603,13 @@ export async function maximum(
   lookup: Lookup,
 ): Promise<Plan> {
   const d = i.receiveAsset;
-  preflight(s, { ...i, receiveAmount: fmt(1n) });
+  const target = targetsBalance(i),
+    start = starting(s, i);
+  check(start < max, "No room for additional funds.", "RECIPIENT_CAPACITY");
+  preflight(s, { ...i, receiveAmount: fmt(start + 1n) });
   const ready = spendable(s, i);
   const room = s.recipient[d].room;
-  const existing = min(room, ready[d]);
+  const existing = target ? 0n : min(room, ready[d]);
   const exact = (n: bigint) => ({ ...i, receiveAmount: fmt(n) });
   const sources = coins.filter((c) => c !== d && ready[c] > 0n);
   const direct = () =>
@@ -581,7 +621,7 @@ export async function maximum(
       (i.mode === "single" && !s.funds[d].room))
   )
     return direct();
-  if (!sources.length) checkFunding(s, exact(1n));
+  if (!sources.length) checkFunding(s, exact(start + 1n));
   const r = await prices();
   const cache = new Map<string, Promise<Route[]>>();
   const read: Lookup = (c, n, kind) => {
@@ -655,8 +695,9 @@ export async function maximum(
     if (s.funds.XLM.free < s.fee * BigInt(count) + units(i.protect.XLM ?? "0"))
       break;
     const free = spendable(s, i, count);
-    const held = i.mode === "direct" && count === 1 ? 0n : min(room, free[d]);
-    const overhead = Number(i.mode === "single" || held > 0n);
+    const held =
+      target || (i.mode === "direct" && count === 1) ? 0n : min(room, free[d]);
+    const overhead = Number(!target && (i.mode === "single" || held > 0n));
     const swaps = count - overhead;
     if (swaps < 1 || swaps > sources.length) continue;
     const options = await Promise.all(
@@ -666,14 +707,17 @@ export async function maximum(
         return probes.get(key)!;
       }),
     );
+    const baseOutput = start + held - feeInOutput(i, s.fee * BigInt(count));
     const limit = min(room - held, i.mode === "single" ? s.funds[d].room : max);
     function combine(index: number, legs: Leg[], used: string[], sum: bigint) {
       if (legs.length === swaps) {
         if (sum > limit) {
-          if (held + limit > clipped) clipped = held + limit;
+          if (baseOutput + limit > start && baseOutput + limit > clipped)
+            clipped = baseOutput + limit;
           return;
         }
-        const total = held + sum;
+        const total = baseOutput + sum;
+        if (target && total <= start) return;
         if (
           total <= existing ||
           (best && total <= units(best.intent.receiveAmount))
@@ -692,6 +736,7 @@ export async function maximum(
             ]
           : [];
         best = {
+          ...(target ? { startingBalance: fmt(start) } : {}),
           intent: exact(total),
           legs: [...fixed, ...legs],
           sequence: s.sequence,
@@ -726,7 +771,7 @@ export async function maximum(
   }
   if (!best) {
     if (existing) return direct();
-    checkFunding(s, exact(1n), r);
+    checkFunding(s, exact(start + 1n), r);
     throw new PaymentError(
       "No safe maximum found. Try a smaller amount.",
       "NO_SAFE_ROUTE",

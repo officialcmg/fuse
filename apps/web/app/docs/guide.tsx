@@ -418,6 +418,10 @@ if (check.hash !== hash) throw new Error("Verification failed");`}
                 </>,
               ],
               [
+                <code>balance</code>,
+                "Current ledger balance, including reserves and funds committed to offers. Use this to check a self-conversion target.",
+              ],
+              [
                 <code>available</code>,
                 "Balance after selling liabilities and the account’s XLM reserve, before network fees and user protections.",
               ],
@@ -428,11 +432,12 @@ if (check.hash !== hash) throw new Error("Verification failed");`}
             ]}
           />
           <p>
-            The recipient needs room for the entire payment. In{" "}
-            <code>single</code> mode, the sender also needs room for the amount
-            converted into the output asset. If a line is missing, ask the owner
-            to add it in their wallet, then refresh balances and requote.
-            Alternatively, agree on another asset.
+            For a transfer to another wallet the recipient needs room for the
+            entire payment. For a self-conversion only the new credits need
+            room. In <code>single</code> mode, the sender also needs room for
+            the amount converted into the output asset. If a line is missing,
+            ask the owner to add it in their wallet, then refresh balances and
+            requote. Alternatively, agree on another asset.
           </p>
         </>,
       ),
@@ -536,9 +541,10 @@ const { details, reserve, signers, xdr } = setup;`}
               [
                 <code>destination</code>,
                 <>
-                  A different funded <code>G</code> address or multiplexed{" "}
-                  <code>M</code> address. Fuse excludes its supported issuer
-                  accounts.
+                  A funded <code>G</code> address or multiplexed <code>M</code>{" "}
+                  address. Fuse excludes its supported issuer accounts. Use the
+                  same G address as <code>source</code> to{" "}
+                  <a href="#self">target a final balance</a>.
                 </>,
               ],
               [
@@ -553,7 +559,8 @@ const { details, reserve, signers, xdr } = setup;`}
                 <>
                   A positive decimal string with up to seven fractional digits,
                   such as <code>"20.5"</code>. Omit commas and scientific
-                  notation.
+                  notation. For a self-conversion in <code>single</code> mode,
+                  enter the desired final balance.
                 </>,
               ],
             ]}
@@ -677,6 +684,14 @@ const { details, reserve, signers, xdr } = setup;`}
                 "Compare the normalized request, including defaults, with the original input.",
               ],
               [
+                <code>startingBalance</code>,
+                <>
+                  Present for <a href="#self">final-balance quotes</a>. Compare
+                  it with <code>balance</code> from the balances endpoint. Never
+                  count this value as a debit.
+                </>,
+              ],
+              [
                 <code>fee</code>,
                 "Maximum total fee in stroops as a string. 10,000,000 stroops equal 1 XLM.",
               ],
@@ -720,12 +735,8 @@ const { details, reserve, signers, xdr } = setup;`}
             when the recipient can sum all of them. Both modes are atomic.
           </p>
           <p>
-            To convert assets in your own wallet, set <code>destination</code>{" "}
-            to the same G address as <code>source</code>, choose{" "}
-            <code>direct</code> and include <code>receiveAsset</code> in{" "}
-            <code>exclude</code>. For example, if you hold 2 USDC and request 5
-            more, you finish with 7 USDC. Only the other assets fund the swaps.
-            Network fees still apply in XLM.
+            With the same G address on both sides, <code>single</code> stops
+            after the swaps. See <a href="#self">target a final balance</a>.
           </p>
           <p>
             Fuse uses Stellar’s{" "}
@@ -735,6 +746,43 @@ const { details, reserve, signers, xdr } = setup;`}
             for conversions. Routing avoids shared markets across legs. A valid
             quote cannot reserve liquidity, and a bounded search can miss a
             route.
+          </p>
+        </>,
+      ),
+      block(
+        "self",
+        "Target a final balance",
+        <>
+          <p>
+            If your wallet holds <code>2 USDC</code> and you want{" "}
+            <code>5 USDC</code> in total, request <code>"5"</code>. Fuse
+            converts other assets into exactly <code>3 USDC</code> back to your
+            wallet. There is no final payment operation.
+          </p>
+          <Code
+            js={
+              'const self = { source, destination: source, receiveAsset: "USDC", mode: "single" };\nconst { plan } = await api("/quotes", { ...self, receiveAmount: "5" });\nconst max = await api("/quotes/max", self);\nconsole.log(plan.startingBalance, max.plan.intent.receiveAmount);'
+            }
+          />
+          <p>
+            <code>startingBalance</code> counts the full output balance once.
+            Each entry in <code>legs</code> is a swap. Add their{" "}
+            <code>output</code> values to the starting balance to check the
+            target. For <code>XLM</code>, subtract the fee limit in XLM. The
+            target includes reserved XLM and a lower fee can leave the wallet
+            above target.
+          </p>
+          <p>
+            The API checks the starting balance again at build and submission.
+            Another incoming payment can still change the balance before
+            settlement. The transaction fixes the swap outputs. Refresh balances
+            to see the final ledger state.
+          </p>
+          <p>
+            To request only the additional amount as in earlier integrations,
+            use <code>direct</code> with the receive asset in{" "}
+            <code>exclude</code>. In that mode a request for <code>"5"</code>{" "}
+            adds five units to whatever you already hold.
           </p>
         </>,
       ),
@@ -791,6 +839,10 @@ const { details, reserve, signers, xdr } = setup;`}
           <Table
             head={["Code", "What to do"]}
             rows={[
+              [
+                <code>TARGET_ALREADY_MET</code>,
+                "Your existing balance meets or exceeds the self-conversion target. Choose a higher target to convert more.",
+              ],
               [
                 <code>INSUFFICIENT_FUNDS</code>,
                 "Add funds or request less. Even an optimistic estimate after reserves and the minimum fee falls short.",
@@ -890,10 +942,9 @@ const { details, reserve, signers, xdr } = setup;`}
             behind.
           </p>
           <p>
-            For a <a href="#modes">conversion to your own wallet</a>, the amount
-            is the additional output. Existing holdings of the receive asset
-            stay in your wallet. Use <a href="#capacity">capacity</a> for an
-            estimate without a payment plan.
+            For a <a href="#self">final-balance target</a>, Max and capacity
+            include the starting balance. Use <a href="#capacity">capacity</a>{" "}
+            for an estimate without a payment plan.
           </p>
         </>,
       ),
@@ -1178,6 +1229,10 @@ if (result.hash !== hash) throw new Error("Check original hash");`}
               ],
             ]}
           />
+          <p>
+            For self-conversions the receipt reports the swaps only. The
+            starting balance stays in the account and never appears as a debit.
+          </p>
           <Code
             js={`const state = await track(hash);
 if (state.status === "confirmed") {

@@ -244,3 +244,18 @@ const end = await funds(p);
 assert.equal(end.EURC.free - start.EURC.free, swap.out);
 assert.equal(start.XLM.free - end.XLM.free, swap.cost + 100n);
 console.log("Exact direct pool debit passed");
+
+// Start with a real output balance and settle only the gap back to the sender.
+await tx(a,[O.payment({asset:usd,destination:p.publicKey(),amount:"3"})])
+const selfFunds=await funds(p)
+const selfIntent=input.parse({source:p.publicKey(),destination:p.publicKey(),receiveAsset:"USDC",receiveAmount:"5",exclude:["EURC"]})
+const selfPlan=await route({funds:selfFunds,recipient:selfFunds,fee:100n,sequence:(await load(p)).sequence,ledger:1,required:false,at:now()},selfIntent,async()=>table(()=>10000000n),async(_,n)=>[{out:n,cost:n,path:[]}])
+assert(typeof selfPlan!=="string")
+const selfTx=build(selfPlan,net)
+assert.deepEqual(selfTx.operations.map(op=>op.type),["pathPaymentStrictReceive"])
+selfTx.sign(p)
+await submit(verify(selfTx.toXDR(),selfPlan,selfIntent,true,net))
+const afterSelf=await funds(p)
+assert.equal(afterSelf.USDC.free,units("5"))
+assert.equal(selfFunds.XLM.free-afterSelf.XLM.free,units("2")+100n)
+console.log("Self target retained 3 USDC and converted exactly 2 USDC")

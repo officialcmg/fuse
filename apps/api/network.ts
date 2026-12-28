@@ -87,6 +87,7 @@ export function portfolio(a: any, reserve: bigint) {
     const n = units(b.balance);
     return {
       enabled: c === "XLM" || b.is_authorized === true,
+      balance: n,
       free: positive(
         n - units(b.selling_liabilities) - (c === "XLM" ? locked : 0n),
       ),
