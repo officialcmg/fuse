@@ -3,6 +3,10 @@ import assert from "node:assert/strict";
 const browser = await chromium.launch({ executablePath: process.env.CHROME });
 try {
   const page = await browser.newPage();
+  // Capture the SDK queue locally. Never send test payment links to analytics.
+  await page.route("**/_vercel/insights/script.js", (route) =>
+    route.fulfill({ contentType: "application/javascript", body: "" }),
+  );
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   page.setDefaultTimeout(6000);
@@ -35,6 +39,23 @@ try {
   });
   assert.equal(new URL(page.url()).pathname, "/app");
   assert.equal(await amount.inputValue(), "4.56");
+  if (await page.locator("script[data-sdkn]").count()) {
+    const analytics = await page.evaluate(() => {
+      const filter = window.vaq.find(([key]) => key === "beforeSend")[1];
+      return [
+        filter({ type: "pageview", url: location.href + "#private" }),
+        filter({ type: "pageview", url: "/app/private" }),
+        filter({ type: "event", url: location.href }),
+        ...window.vaq.filter(([key]) => key === "pageview"),
+      ];
+    });
+    assert.deepEqual(analytics, [
+      { type: "pageview", url: site + "/app" },
+      null,
+      null,
+      ["pageview", { route: "/app", path: "/app" }],
+    ]);
+  }
   assert.equal(
     await page.getByLabel("Recipient address").inputValue(),
     "example",

@@ -10,6 +10,7 @@
     "@metamask/connect-stellar": "0.3.0",
     "@fuse/core": "workspace:*",
     "@stellar/stellar-sdk": "17.4.0",
+    "@vercel/analytics": "^2.0.1",
     "@stellar/varial-sdk": "latest",
     "@lobstrco/signer-extension-api": "latest",
     "@creit.tech/xbull-wallet-connect": "latest",
