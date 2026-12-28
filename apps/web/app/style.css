@@ -315,6 +315,7 @@ small {
   caret-color: var(--blue);
   box-shadow: none;
 }
+.destination-amount[data-long="true"] svg,
 .destination-amount:focus-within svg {
   display: none;
 }
@@ -345,6 +346,27 @@ small {
 }
 .asset svg:first-child {
   width: 23px;
+}
+.asset-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.max-amount {
+  color: var(--blue);
+  background: #eeecff;
+  border-radius: 9px;
+  font-size: 13px;
+  font-weight: 750;
+  padding: 7px 10px;
+}
+.max-amount:hover {
+  background: #e1ddff;
+}
+.wallet-shortcut {
+  margin-top: 14px;
 }
 .tools {
   padding-bottom: 12px;

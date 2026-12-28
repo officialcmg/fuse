@@ -141,6 +141,8 @@ export default function Home() {
   const [notice, setNotice] = useState("");
   const [checkAgain, recheck] = useState(0);
   const activeWallet = useRef("");
+  const revision = useRef(0);
+  const maxRequested = useRef(false);
   function switchWallet(wallet?: Connected) {
     const address = wallet?.address ?? "";
     const saved = address && localStorage.getItem(activeKey(address));
@@ -252,8 +254,21 @@ export default function Home() {
     };
   }, [status, source, checkAgain, pending]);
   useEffect(() => {
+    revision.current++;
     setCapacity(undefined);
-  }, [coin, amount, destination, source, mode, protect, exclude, bps]);
+  }, [
+    coin,
+    amount,
+    destination,
+    source,
+    mode,
+    protect,
+    exclude,
+    bps,
+    memo,
+    memoType,
+    tab,
+  ]);
   function open(m: string) {
     setError("");
     setModal(m);
@@ -283,12 +298,12 @@ export default function Home() {
     setBalances(data.balances);
     return data.balances as Balance[];
   }
-  function intent() {
+  function intent(value = amount) {
     const parsed = input.safeParse({
       source,
       destination,
       receiveAsset: coin,
-      receiveAmount: amount,
+      receiveAmount: value,
       memo,
       memoType,
       mode: self ? "direct" : mode,
@@ -300,8 +315,13 @@ export default function Home() {
       throw Error(parsed.error.issues[0]?.message || "Check payment details.");
     return parsed.data;
   }
-  async function review() {
-    const i = intent();
+  async function review(maximum = false) {
+    if (maximum && !destination)
+      throw Error(
+        "Enter a recipient address or choose Send to my wallet first.",
+      );
+    const i = intent(maximum ? "0.0000001" : amount);
+    maxRequested.current = maximum;
     if (
       (self || i.mode === "single") &&
       coin !== "XLM" &&
@@ -310,10 +330,19 @@ export default function Home() {
       open("Enable " + coin);
       return;
     }
-    return requestPlan(i);
+    return requestPlan(i, maximum);
   }
-  async function requestPlan(i: Intent) {
-    const q = await api("quotes", i);
+  async function requestPlan(i: Intent, maximum = false) {
+    const version = revision.current;
+    const { receiveAmount: _amount, ...settings } = i;
+    const q = maximum
+      ? await api("quotes/max", settings)
+      : await api("quotes", i);
+    if (maximum)
+      i = input.parse({
+        ...settings,
+        receiveAmount: q.plan.intent.receiveAmount,
+      });
     validate(q.plan, i);
     const latest = await api("balances/" + source);
     const native = latest.balances.find((b: Balance) => b.coin === "XLM");
@@ -334,6 +363,9 @@ export default function Home() {
         "Balance changed. Refresh your quote.",
       );
     }
+    if (version !== revision.current || activeWallet.current !== source)
+      throw Error("Payment details changed. Request a new quote.");
+    if (maximum) setAmount(trim(i.receiveAmount));
     setClock(Math.floor(Date.now() / 1000));
     setBalances(latest.balances);
     setQuote({ ...q, intent: i });
@@ -463,7 +495,14 @@ export default function Home() {
       aria-label="Amount"
       inputMode="decimal"
       value={amount}
-      style={{ fontSize: amount.length > 8 ? "23px" : undefined }}
+      style={{
+        fontSize:
+          amount.length > 8
+            ? tab === "Send"
+              ? "clamp(12px, " + 145 / amount.length + "cqi, 23px)"
+              : "23px"
+            : undefined,
+      }}
       onFocus={(e) => e.target.select()}
       onChange={(e) => setAmount(e.target.value)}
       placeholder="0.00"
@@ -555,11 +594,28 @@ export default function Home() {
                   </div>
                   <Flow count={rows.length || 1} />
                   <div className="output">
-                    <label className="destination-amount">
+                    <label
+                      className="destination-amount"
+                      data-long={amount.length > 8}
+                    >
                       <Pencil aria-hidden size={16} />
                       {amountInput}
                     </label>
-                    {assetSelect}
+                    <div className="asset-actions">
+                      {source && (
+                        <button
+                          className="max-amount"
+                          type="button"
+                          disabled={!!busy || !!pending}
+                          onClick={() =>
+                            run("Finding maximum", () => review(true))
+                          }
+                        >
+                          Max
+                        </button>
+                      )}
+                      {assetSelect}
+                    </div>
                   </div>
                 </div>
                 {source && (
@@ -642,7 +698,7 @@ export default function Home() {
                 </button>
               </div>
               {source && (
-                <div className="tools">
+                <div className="tools wallet-shortcut">
                   <button
                     type="button"
                     disabled={!!busy}
@@ -836,7 +892,10 @@ export default function Home() {
                       current.some((b) => b.coin === coin && b.enabled),
                       "Trustline is missing or unauthorized. Check the issuer and refresh.",
                     );
-                    await requestPlan(intent());
+                    await requestPlan(
+                      intent(maxRequested.current ? "0.0000001" : amount),
+                      maxRequested.current,
+                    );
                   })
                 }
               >
@@ -994,6 +1053,12 @@ export default function Home() {
           {modal === "Review payment" && quote && (
             <>
               <code>{quote.intent.destination}</code>
+              {maxRequested.current && (
+                <p>
+                  Max uses the largest verified route found. Fees and spending
+                  limits are included. Some funds may remain.
+                </p>
+              )}
               {quote.intent.memo && (
                 <b>
                   Memo ({quote.intent.memoType}) · {quote.intent.memo}
@@ -1049,7 +1114,7 @@ export default function Home() {
                 disabled={!!busy}
                 onClick={() =>
                   remaining < 5
-                    ? run("Refreshing", review)
+                    ? run("Refreshing", () => review(maxRequested.current))
                     : run("Checking payment", pay)
                 }
               >

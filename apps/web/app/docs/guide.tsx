@@ -132,6 +132,7 @@ const endpoints = [
     "Read balances and receiving room.",
     "assets#balances",
   ],
+  ["POST /quotes/max", "Find the largest verified payment.", "quotes#max"],
   ["POST /capacity", "Estimate payable output.", "quotes#capacity"],
   ["POST /quotes", "Get a payment plan and hash.", "quotes#intent"],
   ["POST /build", "Build unsigned XDR.", "signing#build"],
@@ -695,6 +696,13 @@ const { details, reserve, signers, xdr } = setup;`}
               ],
             ]}
           />
+          <p>
+            Fuse budgets the greater of <code>1,000</code> stroops and the
+            ledger base fee per operation. At <code>1,000</code> stroops, three
+            swaps cost up to <code>0.0003 XLM</code>. Adding a final payment
+            increases the limit to <code>0.0004 XLM</code>. The receipt shows
+            the actual fee. Account and trustline reserves are separate.
+          </p>
         </>,
       ),
       block(
@@ -843,6 +851,43 @@ const { details, reserve, signers, xdr } = setup;`}
             <code>100</code> USDC. See{" "}
             <a href="/docs/errors#routing">other payment blockers</a> for
             trustline and account checks.
+          </p>
+        </>,
+      ),
+      block(
+        "max",
+        "Quote the maximum amount",
+        <>
+          <RouteName value="POST /quotes/max" />
+          <p>
+            Use this for a Max button. Send the{" "}
+            <a href="#intent">payment inputs</a> without{" "}
+            <code>receiveAmount</code>. Include the recipient so Fuse can check
+            how much the account can receive.
+          </p>
+          <Code
+            js={
+              'const { receiveAmount, ...settings } = intent;\nconst { id, hash, plan } = await api("/quotes/max", settings);\nconst amount = plan.intent.receiveAmount;'
+            }
+          />
+          <p>
+            Show <code>amount</code>, each debit limit and the network fee for
+            review. Use the returned <code>id</code> with{" "}
+            <code>POST /build</code>. Request a fresh maximum after expiry or
+            any change to the inputs.
+          </p>
+          <p>
+            Fuse checks available balances, reserves, <code>protect</code>,{" "}
+            <code>exclude</code>, fees and trustline limits. It verifies exact
+            output against live routes. The search is bounded and liquidity can
+            change. Slippage limits and rounding can leave small balances
+            behind.
+          </p>
+          <p>
+            For a <a href="#modes">conversion to your own wallet</a>, the amount
+            is the additional output. Existing holdings of the receive asset
+            stay in your wallet. Use <a href="#capacity">capacity</a> for an
+            estimate without a payment plan.
           </p>
         </>,
       ),

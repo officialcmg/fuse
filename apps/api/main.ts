@@ -33,7 +33,7 @@ import {
   type Intent,
   type Plan,
 } from "@fuse/core";
-import { guard, now, route } from "./router.ts";
+import { guard, now, route, maximum } from "./router.ts";
 import {
   absentAfter,
   account,
@@ -47,7 +47,7 @@ import {
   snapshot,
 } from "./network.ts";
 import { preview } from "./demo.ts";
-import { openapi, setupVerification } from "./schema.ts";
+import { openapi, setupVerification, maxInput } from "./schema.ts";
 
 const sql = postgres(process.env.DATABASE_URL!, {
   max: 6,
@@ -105,40 +105,32 @@ app.addHook("onSend", async (req, res, payload) => {
 });
 app.setErrorHandler((e: any, req, res) => {
   if (e instanceof PaymentError) {
-    return res
-      .status(422)
-      .send({
-        code: e.code,
-        error: e.message,
-        ...(e.blockers?.length ? { blockers: e.blockers } : {}),
-      });
+    return res.status(422).send({
+      code: e.code,
+      error: e.message,
+      ...(e.blockers?.length ? { blockers: e.blockers } : {}),
+    });
   }
   if (e.code === "23505")
-    return res
-      .status(409)
-      .send({
-        code: "CONFLICT",
-        error: "Another payment is pending. Check its hash.",
-      });
+    return res.status(409).send({
+      code: "CONFLICT",
+      error: "Another payment is pending. Check its hash.",
+    });
   if (e instanceof z.ZodError || e.statusCode === 400)
-    return res
-      .status(400)
-      .send({
-        code: "INVALID_REQUEST",
-        error: "Invalid request. Check amounts, memo and addresses.",
-      });
+    return res.status(400).send({
+      code: "INVALID_REQUEST",
+      error: "Invalid request. Check amounts, memo and addresses.",
+    });
   res.header("Retry-After", String(e.retry ?? 2));
   if (e.statusCode === 429)
     return res
       .status(429)
       .send({ code: "RATE_LIMITED", error: "Slow down and retry shortly." });
   console.error("Request unavailable", req.routeOptions.url, e.name);
-  return res
-    .status(503)
-    .send({
-      code: "SERVICE_UNAVAILABLE",
-      error: "Service unavailable. Check status before retrying.",
-    });
+  return res.status(503).send({
+    code: "SERVICE_UNAVAILABLE",
+    error: "Service unavailable. Check status before retrying.",
+  });
 });
 app.get("/health/ready", async () => {
   await sql`select 1`;
@@ -209,22 +201,24 @@ async function market(i: Intent) {
   const [r] = await Promise.all([prices(), noOffers(i.source)]);
   return r;
 }
-async function quote(raw: unknown, capacity: boolean) {
-  const i = input.parse(raw),
-    s = await snapshot(i);
-  return route(
-    s,
-    i,
-    () => market(i),
-    paths(i.receiveAsset, s.ledger),
-    capacity,
+function parseQuote(req: FastifyRequest) {
+  return input.parse(
+    req.routeOptions.url === "/v1/quotes/max"
+      ? { ...maxInput.parse(req.body), receiveAmount: "0.0000001" }
+      : req.body,
   );
+}
+async function quote(req: FastifyRequest) {
+  const i = parseQuote(req),
+    s = await snapshot(i);
+  const find = req.routeOptions.url === "/v1/quotes/max" ? maximum : route;
+  return find(s, i, () => market(i), paths(i.receiveAsset, s.ledger));
 }
 const costly = {
   preHandler: async (req: FastifyRequest) => {
     const dev = clients.get(req);
     const owner = dev ?? "ip:" + req.ip;
-    await limit("wallet:" + owner + ":" + input.parse(req.body).source, 12);
+    await limit("wallet:" + owner + ":" + parseQuote(req).source, 12);
     await limit("discovery:" + owner, dev ? 120 : 60);
   },
 };
@@ -255,29 +249,30 @@ app.post("/v1/capacity", costly, async (req) =>
     };
   }),
 );
-app.post("/v1/quotes", costly, async (req) => {
-  const p = (await discover(() => quote(req.body, false))) as Plan;
-  const hash = hex(build(p).hash());
-  const outstanding =
-    await sql`select id from payments where source=${p.intent.source} and status in ('pending','unknown')`;
-  check(
-    !outstanding.length,
-    "A payment is still pending on this account.",
-    "PAYMENT_PENDING",
-  );
-  const [row] =
-    await sql`insert into payments(id,source,expires,plan,hash) values
+for (const path of ["/v1/quotes", "/v1/quotes/max"])
+  app.post(path, costly, async (req) => {
+    const p = (await discover(() => quote(req))) as Plan;
+    const hash = hex(build(p).hash());
+    const outstanding =
+      await sql`select id from payments where source=${p.intent.source} and status in ('pending','unknown')`;
+    check(
+      !outstanding.length,
+      "A payment is still pending on this account.",
+      "PAYMENT_PENDING",
+    );
+    const [row] =
+      await sql`insert into payments(id,source,expires,plan,hash) values
  (${randomUUID()},${p.intent.source},${p.expires},${sql.json(p)},${hash}) on conflict(hash) do update set hash=excluded.hash returning id,plan,status`;
-  check(
-    row.status === "quoted" || row.status === "built",
-    "Payment already submitted.",
-  );
-  check(
-    canonical(row.plan.intent) === canonical(p.intent),
-    "Quote collision. Retry shortly.",
-  );
-  return { id: row.id, hash, plan: row.plan };
-});
+    check(
+      row.status === "quoted" || row.status === "built",
+      "Payment already submitted.",
+    );
+    check(
+      canonical(row.plan.intent) === canonical(p.intent),
+      "Quote collision. Retry shortly.",
+    );
+    return { id: row.id, hash, plan: row.plan };
+  });
 const id = z.strictObject({ id: z.uuid() });
 const envelope = id.extend({ xdr: z.string().max(12000) });
 async function find(key: string) {

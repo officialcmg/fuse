@@ -95,6 +95,9 @@ try {
             ledger: 1,
           };
           if (scenario === "self") {
+            assert.equal(url.pathname, "/v1/quotes/max");
+            assert(!("receiveAmount" in plan.intent));
+            plan.intent.receiveAmount = "12";
             assert.equal(plan.intent.destination, source);
             assert.equal(plan.intent.mode, "direct");
             assert.deepEqual(plan.intent.exclude, ["USDC"]);
@@ -308,9 +311,42 @@ try {
           await page.getByLabel("Recipient address").inputValue(),
           source,
         );
-        await page.getByLabel("Amount", { exact: true }).fill("12");
-      }
-      await page.getByText("Review payment", { exact: true }).click();
+        const amount = page.getByLabel("Amount", { exact: true });
+        await amount.fill("7.8061231");
+        for (const width of [320, 390, 1280]) {
+          await page.setViewportSize({ width, height: 820 });
+          await amount.blur();
+          assert(
+            await amount.evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+            "Maximum clipped at " + width,
+          );
+          assert(
+            await page.evaluate(
+              () => document.documentElement.scrollWidth <= innerWidth,
+            ),
+            "Page overflow at " + width,
+          );
+          assert(
+            await page.evaluate(
+              () =>
+                document
+                  .querySelector(".wallet-shortcut")
+                  .getBoundingClientRect().top -
+                  document
+                    .querySelector("#recipient")
+                    .closest(".field")
+                    .getBoundingClientRect().bottom >=
+                12,
+            ),
+            "Missing shortcut spacing",
+          );
+        }
+        await amount.fill("");
+        await page.getByRole("button", { name: "Max", exact: true }).click();
+        await page.getByText(/Max uses the largest/).waitFor();
+        assert.equal(await page.locator("#payment-amount").inputValue(), "12");
+        assert.equal(submissions, 0);
+      } else await page.getByText("Review payment", { exact: true }).click();
       if (scenario === "self")
         await page
           .getByText(/Estimated available after conversion · 62 USDC/)

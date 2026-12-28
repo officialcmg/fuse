@@ -6,6 +6,8 @@ import {
   input,
   setupInput,
 } from "@fuse/core";
+const { receiveAmount: _amount, ...maxFields } = input.shape;
+export const maxInput = z.strictObject(maxFields);
 const schema = (s: z.ZodType) =>
   z.toJSONSchema(s, { io: "input", unrepresentable: "any" });
 const str = z.string(),
@@ -176,6 +178,11 @@ export const openapi = {
           receiveAmount: str,
         }),
       demoInput,
+    ),
+    "/v1/quotes/max": endpoint(
+      "Largest verified payment found for the selected balances",
+      id.extend({ plan, hash: str }),
+      maxInput,
     ),
     "/v1/quotes": endpoint(
       "Payment plan",

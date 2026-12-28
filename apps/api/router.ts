@@ -232,6 +232,21 @@ function volatility(path: Coin[], r: Rates) {
     ),
   );
 }
+function quoteTolerance(s: Snapshot, i: Intent, r: Rates, c: Coin, q: Route) {
+  const d = i.receiveAsset,
+    n = q.out,
+    path = [c, ...q.path, d];
+  const impact = Math.abs(
+    Number(((q.cost * r[c] - n * r[d]) * 10000n) / (n * r[d])),
+  );
+  return calibrated(
+    path,
+    i.maxSlippageBps,
+    impact,
+    volatility(path, r),
+    now() - s.at,
+  );
+}
 function edges(path: Coin[]) {
   return path.slice(1).map((a, j) => [a, path[j]].sort().join("/"));
 }
@@ -479,16 +494,7 @@ export async function route(
           rejected.add("PRICE_LIMIT");
           continue;
         }
-        const impact = Math.abs(
-          Number(((q.cost * r[c] - n * r[d]) * 10000n) / (n * r[d])),
-        );
-        const bps = calibrated(
-          path,
-          i.maxSlippageBps,
-          impact,
-          volatility(path, r),
-          now() - s.at,
-        );
+        const bps = quoteTolerance(s, i, r, c, q);
         const cap = ceiling(q.cost, bps);
         if (!sane(r, c, d, cap, n)) {
           rejected.add("PRICE_LIMIT");
@@ -549,4 +555,183 @@ export async function route(
     );
   }
   return finish(best.legs, r);
+}
+
+// Search by input budget. A strict-send result is only a probe: every output
+// must also have a strict-receive quote before it can enter a signable plan.
+export async function maximum(
+  s: Snapshot,
+  i: Intent,
+  prices: () => Promise<Rates>,
+  lookup: Lookup,
+): Promise<Plan> {
+  const d = i.receiveAsset;
+  preflight(s, { ...i, receiveAmount: fmt(1n) });
+  const ready = spendable(s, i);
+  const room = s.recipient[d].room;
+  const existing = min(room, ready[d]);
+  const exact = (n: bigint) => ({ ...i, receiveAmount: fmt(n) });
+  const sources = coins.filter((c) => c !== d && ready[c] > 0n);
+  const direct = () =>
+    route(s, exact(existing), prices, lookup) as Promise<Plan>;
+  if (
+    existing &&
+    (existing === room ||
+      !sources.length ||
+      (i.mode === "single" && !s.funds[d].room))
+  )
+    return direct();
+  if (!sources.length) checkFunding(s, exact(1n));
+  const r = await prices();
+  const cache = new Map<string, Promise<Route[]>>();
+  const read: Lookup = (c, n, kind) => {
+    const key = c + kind + n;
+    if (!cache.has(key)) cache.set(key, lookup(c, n, kind));
+    return cache.get(key)!;
+  };
+  const probes = new Map<string, Promise<Leg[]>>();
+  async function probe(c: Coin, budget: bigint) {
+    const legs: Leg[] = [];
+    // Thin books may only serve a smaller size. Keep alternative paths for
+    // cases where the best price would reuse another leg's market.
+    const sizesToProbe = new Set([budget, budget / 2n, budget / 4n]);
+    const conservative =
+      (budget * 10000n) / (10000n + BigInt(i.maxSlippageBps));
+    for (const n of sizesToProbe) {
+      if (!n) break;
+      const options = (await read(c, n, "send")).filter(
+        (q) => q.cost === n && q.out > 0n && sane(r, c, d, n, q.out),
+      );
+      if (!options.length) continue;
+      const targets = new Set<bigint>();
+      // Allow two extra basis points for age and rounding between the two lookups.
+      const fallback = min(
+        room,
+        (options.reduce((a, b) => (a > b.out ? a : b.out), 0n) *
+          min(n, conservative)) /
+          n,
+      );
+      if (fallback) targets.add(fallback);
+      for (const q of options) {
+        const bps = Math.min(
+          tolerance([c, ...q.path, d], i.maxSlippageBps),
+          quoteTolerance(s, i, r, c, q) + 2,
+        );
+        const safe = min(n, (budget * 10000n + 9999n) / (10000n + BigInt(bps)));
+        const out = min(room, (q.out * safe) / n);
+        if (out) targets.add(out);
+      }
+      // Include a direct alternative even if it is dearer than the best path.
+      const sorted = [...targets].sort((a, b) => (a > b ? -1 : 1));
+      const sizes = [...new Set([sorted[0], sorted.at(-1)])].filter(
+        (x): x is bigint => !!x,
+      );
+      await Promise.all(
+        sizes.map(async (out) => {
+          for (const q of await read(c, out, "receive")) {
+            if (q.out !== out || q.cost > budget || !sane(r, c, d, q.cost, out))
+              continue;
+            const bps = quoteTolerance(s, i, r, c, q);
+            const cap = ceiling(q.cost, bps);
+            if (cap > budget || !sane(r, c, d, cap, out)) continue;
+            legs.push({
+              coin: c,
+              estimate: fmt(q.cost),
+              cap: fmt(cap),
+              bps,
+              path: q.path,
+              output: fmt(out),
+            });
+          }
+        }),
+      );
+      if (legs.length) break;
+    }
+    return legs;
+  }
+  let best: Plan | undefined;
+  let clipped = 0n;
+  for (let count = 1; count <= sources.length + 1; count++) {
+    if (s.funds.XLM.free < s.fee * BigInt(count) + units(i.protect.XLM ?? "0"))
+      break;
+    const free = spendable(s, i, count);
+    const held = i.mode === "direct" && count === 1 ? 0n : min(room, free[d]);
+    const overhead = Number(i.mode === "single" || held > 0n);
+    const swaps = count - overhead;
+    if (swaps < 1 || swaps > sources.length) continue;
+    const options = await Promise.all(
+      sources.map((c) => {
+        const key = c + free[c];
+        if (!probes.has(key)) probes.set(key, probe(c, free[c]));
+        return probes.get(key)!;
+      }),
+    );
+    const limit = min(room - held, i.mode === "single" ? s.funds[d].room : max);
+    function combine(index: number, legs: Leg[], used: string[], sum: bigint) {
+      if (legs.length === swaps) {
+        if (sum > limit) {
+          if (held + limit > clipped) clipped = held + limit;
+          return;
+        }
+        const total = held + sum;
+        if (
+          total <= existing ||
+          (best && total <= units(best.intent.receiveAmount))
+        )
+          return;
+        const fixed: Leg[] = held
+          ? [
+              {
+                coin: d,
+                estimate: fmt(held),
+                cap: fmt(held),
+                output: fmt(held),
+                path: [],
+                bps: 0,
+              },
+            ]
+          : [];
+        best = {
+          intent: exact(total),
+          legs: [...fixed, ...legs],
+          sequence: s.sequence,
+          ledger: s.ledger,
+          quoted: now(),
+          expires: now() + 75,
+          fee: String(s.fee * BigInt(count)),
+        };
+        return;
+      }
+      for (let j = index; j < options.length; j++)
+        for (const leg of options[j]) {
+          const pairs = edges([leg.coin, ...leg.path, d]);
+          if (!pairs.some((p) => used.includes(p)))
+            combine(
+              j + 1,
+              [...legs, leg],
+              [...used, ...pairs],
+              sum + units(leg.output),
+            );
+        }
+    }
+    combine(0, [], [], 0n);
+  }
+  if (lookup.incomplete) throw Error("Market data incomplete.");
+  if (clipped > (best ? units(best.intent.receiveAmount) : existing)) {
+    try {
+      return (await route(s, exact(clipped), async () => r, read)) as Plan;
+    } catch (e) {
+      if (!(e instanceof PaymentError) || (!best && !existing)) throw e;
+    }
+  }
+  if (!best) {
+    if (existing) return direct();
+    checkFunding(s, exact(1n), r);
+    throw new PaymentError(
+      "No safe maximum found. Try a smaller amount.",
+      "NO_SAFE_ROUTE",
+    );
+  }
+  guard(best, s, r);
+  return best;
 }

@@ -118,6 +118,15 @@ try {
     receiveAmount: "2",
     receiveAsset: "XLM",
   };
+  await call("quotes/max", intent, 400);
+  const maximum = await call("quotes/max", {
+    source,
+    destination,
+    receiveAsset: "XLM",
+  });
+  assert.equal(maximum.plan.intent.receiveAmount, "98.9999000");
+  assert.equal(maximum.plan.fee, "1000");
+  assert.equal((await call("build", { id: maximum.id })).hash, maximum.hash);
   const simulation = {
     balances: { USDC: "8", XLM: "50", EURC: "5", PYUSD: "6" },
     receiveAsset: "USDC",

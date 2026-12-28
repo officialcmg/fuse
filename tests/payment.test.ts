@@ -21,7 +21,14 @@ import {
   type Plan,
   validate,
 } from "@fuse/core";
-import { route, guard, now, table, type Snapshot } from "../apps/api/router.ts";
+import {
+  maximum,
+  route,
+  guard,
+  now,
+  table,
+  type Snapshot,
+} from "../apps/api/router.ts";
 import { portfolio, references } from "../apps/api/network.ts";
 const key = Keypair.random(),
   source = key.publicKey(),
@@ -525,4 +532,80 @@ test("self conversion delivers only new output and never pays the existing balan
   const short = snapshot();
   short.recipient.USDC.room = units("25") - 1n;
   await assert.rejects(plan(short, i), /capacity/);
+});
+
+test("Max uses all four eligible balances, funds the exact fee and respects both trustline limits", async () => {
+  const s = snapshot();
+  const i = { ...intent, exclude: [], maxSlippageBps: 0 };
+  const run = () =>
+    maximum(
+      s,
+      i,
+      async () => rates,
+      async (_, n) => [{ path: [], cost: n, out: n }],
+    );
+  const p = await run();
+  assert.equal(p.intent.receiveAmount, "32.9996000");
+  assert.equal(p.legs.length, 4);
+  assert.equal(p.fee, "4000");
+  verify(build(p).toXDR(), p, p.intent);
+  s.recipient.USDC.room = units("9");
+  assert.equal((await run()).intent.receiveAmount, "9.0000000");
+  s.funds.USDC.room = units("2");
+  assert.equal((await run()).intent.receiveAmount, "5.0000000");
+});
+test("Max respects protected XLM, excluded assets and self conversion", async () => {
+  const s = snapshot();
+  const i = input.parse({
+    ...intent,
+    destination: source,
+    mode: "direct",
+    exclude: ["USDC", "EURC"],
+    protect: { XLM: "9" },
+    maxSlippageBps: 0,
+  });
+  const p = await maximum(
+    s,
+    i,
+    async () => rates,
+    async (_, n) => [{ path: [], cost: n, out: n }],
+  );
+  assert.equal(p.intent.receiveAmount, "10.9998000");
+  assert.equal(p.fee, "2000");
+  assert.deepEqual(
+    p.legs.map((l) => l.coin),
+    ["XLM", "PYUSD"],
+  );
+  verify(build(p).toXDR(), p, p.intent);
+});
+test("Max won't count unverified strict-send outputs or overlapping markets", async () => {
+  const s = snapshot();
+  const i = { ...intent, exclude: [], maxSlippageBps: 0 };
+  const p = await maximum(
+    s,
+    i,
+    async () => rates,
+    async (c, n, k) =>
+      c === "PYUSD" && k === "receive"
+        ? []
+        : [{ path: c === "XLM" ? ["EURC"] : [], cost: n, out: n }],
+  );
+  assert.equal(p.intent.receiveAmount, "13.0000000");
+  assert.equal(p.legs.length, 2);
+});
+test("Max needs no market data for same-asset payments and enforces fee plus protected funds", async () => {
+  const s = snapshot();
+  const fail = async () => {
+    throw Error("market should not be called");
+  };
+  const i = input.parse({
+    ...intent,
+    receiveAsset: "XLM",
+    exclude: ["USDC", "EURC", "PYUSD"],
+    protect: { XLM: "1" },
+  });
+  const p = await maximum(s, i, fail, fail);
+  assert.equal(p.intent.receiveAmount, "8.9999000");
+  s.funds.XLM.free = units("1");
+  await assert.rejects(maximum(s, i, fail, fail), /fee/);
 });
