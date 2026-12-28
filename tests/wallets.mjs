@@ -6,6 +6,7 @@ import { build, hex, verify, actualDebits } from "@fuse/core";
 const browser = await chromium.launch({ executablePath: process.env.CHROME });
 try {
   for (const scenario of [
+    "self",
     "Varial",
     "LOBSTR",
     "xBull",
@@ -93,6 +94,13 @@ try {
             quoted: now,
             ledger: 1,
           };
+          if (scenario === "self") {
+            assert.equal(plan.intent.destination, source);
+            assert.equal(plan.intent.mode, "direct");
+            assert.deepEqual(plan.intent.exclude, ["USDC"]);
+            plan.legs.shift();
+            plan.fee = "1000";
+          }
           const t = build(plan);
           xdr = t.toXDR();
           hash = hex(t.hash());
@@ -141,6 +149,7 @@ try {
               output: "USDC",
             },
           ];
+          if (scenario === "self") operations.pop();
           json = {
             status: "confirmed",
             hash,
@@ -293,7 +302,19 @@ try {
         console.log("wrong network rejected");
         continue;
       }
+      if (scenario === "self") {
+        await page.getByText("Send to my wallet").click();
+        assert.equal(
+          await page.getByLabel("Recipient address").inputValue(),
+          source,
+        );
+        await page.getByLabel("Amount", { exact: true }).fill("12");
+      }
       await page.getByText("Review payment", { exact: true }).click();
+      if (scenario === "self")
+        await page
+          .getByText(/Estimated available after conversion · 62 USDC/)
+          .waitFor();
       if (scenario === "setup")
         await page.getByText("Refresh and requote").click();
       await page.getByText("Sign and send").click();
@@ -368,7 +389,9 @@ try {
         await page.getByText("Check again", { exact: true }).click();
       }
       await page.getByText(/Spent 40.01 XLM/).waitFor({ timeout: 25000 });
-      await page.getByText(/Spent 8 USDC/).waitFor();
+      if (scenario === "self")
+        assert.equal(await page.getByText(/Spent [0-9.]+ USDC/).count(), 0);
+      else await page.getByText(/Spent 8 USDC/).waitFor();
       await page.getByText("confirmed", { exact: true }).waitFor();
       assert.equal(submissions, scenario === "before" ? 2 : 1);
       console.log(scenario, "simulated approval passed");

@@ -135,6 +135,7 @@ export default function Home() {
   } | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const source = connected?.address || "";
+  const self = !!source && destination === source;
   const remaining = quote ? quote.plan.expires - clock : 0;
   const pending = status && !terminal(status.status);
   const [notice, setNotice] = useState("");
@@ -149,6 +150,7 @@ export default function Home() {
       );
     activeWallet.current = address;
     retry.current = null;
+    if (self && address !== source) setDestination("");
     setConnected(wallet);
     recheck(0);
     setNotice("");
@@ -289,9 +291,9 @@ export default function Home() {
       receiveAmount: amount,
       memo,
       memoType,
-      mode,
+      mode: self ? "direct" : mode,
       protect,
-      exclude,
+      exclude: self ? [...new Set([...exclude, coin])] : exclude,
       maxSlippageBps: bps,
     });
     if (!parsed.success)
@@ -301,7 +303,7 @@ export default function Home() {
   async function review() {
     const i = intent();
     if (
-      i.mode === "single" &&
+      (self || i.mode === "single") &&
       coin !== "XLM" &&
       !balances.some((b) => b.coin === coin && b.enabled)
     ) {
@@ -333,6 +335,7 @@ export default function Home() {
       );
     }
     setClock(Math.floor(Date.now() / 1000));
+    setBalances(latest.balances);
     setQuote({ ...q, intent: i });
     open("Review payment");
   }
@@ -400,7 +403,11 @@ export default function Home() {
     await refresh(source).catch(() => {});
   }
   const active = balances.filter(
-    (b) => b.enabled && units(b.available) > 0n && !exclude.includes(b.coin),
+    (b) =>
+      (!self || b.coin !== coin) &&
+      b.enabled &&
+      units(b.available) > 0n &&
+      !exclude.includes(b.coin),
   );
   const rows = connected
     ? active
@@ -526,7 +533,9 @@ export default function Home() {
               <div className="ticket">
                 <div className="labels">
                   <span>{source ? "Available" : "Example balances"}</span>
-                  <label htmlFor="payment-amount">Recipient receives</label>
+                  <label htmlFor="payment-amount">
+                    {self ? "You receive" : "Recipient receives"}
+                  </label>
                 </div>
                 <div className="diagram">
                   <div className="tokens">
@@ -632,6 +641,24 @@ export default function Home() {
                   <Clipboard size={18} />
                 </button>
               </div>
+              {source && (
+                <div className="tools">
+                  <button
+                    type="button"
+                    disabled={!!busy}
+                    onClick={() => {
+                      setDestination(self ? "" : source);
+                      setMemo("");
+                      setMemoType("text");
+                      setMemoOpen(false);
+                      setError("");
+                    }}
+                  >
+                    <Wallet size={15} />{" "}
+                    {self ? "Use another address" : "Send to my wallet"}
+                  </button>
+                </div>
+              )}
               {memoOpen && (
                 <div className="field extra">
                   <input
@@ -651,9 +678,18 @@ export default function Home() {
                 </div>
               )}
               <p className="hint">
-                {mode === "direct"
-                  ? "Multiple transfers · Only for compatible personal wallets."
-                  : "Sending to an exchange? Check if a memo is required."}
+                {self
+                  ? "Enter how much new " +
+                    coin +
+                    " to receive. Your existing " +
+                    coin +
+                    " stays in your wallet." +
+                    (coin === "XLM"
+                      ? " Network fees come out of your XLM balance."
+                      : "")
+                  : mode === "direct"
+                    ? "Multiple transfers · Only for compatible personal wallets."
+                    : "Sending to an exchange? Check if a memo is required."}
               </p>
               {pending ? (
                 <button
@@ -891,35 +927,37 @@ export default function Home() {
                 Choose funding assets and the minimum to keep in each, in
                 addition to Stellar reserves.
               </p>
-              {coins.map((c) => (
-                <label key={c} className="fund">
-                  <input
-                    type="checkbox"
-                    checked={!exclude.includes(c)}
-                    onChange={(e) =>
-                      setExclude(
-                        e.target.checked
-                          ? exclude.filter((x) => x !== c)
-                          : [...exclude, c],
-                      )
-                    }
-                  />
-                  <Token coin={c} />
-                  {c}
-                  <input
-                    aria-label={"Keep " + c}
-                    inputMode="decimal"
-                    placeholder="Keep 0"
-                    value={protect[c] || ""}
-                    onChange={(e) => {
-                      const next = { ...protect };
-                      if (e.target.value) next[c] = e.target.value;
-                      else delete next[c];
-                      setProtect(next);
-                    }}
-                  />
-                </label>
-              ))}
+              {coins
+                .filter((c) => !self || c !== coin)
+                .map((c) => (
+                  <label key={c} className="fund">
+                    <input
+                      type="checkbox"
+                      checked={!exclude.includes(c)}
+                      onChange={(e) =>
+                        setExclude(
+                          e.target.checked
+                            ? exclude.filter((x) => x !== c)
+                            : [...exclude, c],
+                        )
+                      }
+                    />
+                    <Token coin={c} />
+                    {c}
+                    <input
+                      aria-label={"Keep " + c}
+                      inputMode="decimal"
+                      placeholder="Keep 0"
+                      value={protect[c] || ""}
+                      onChange={(e) => {
+                        const next = { ...protect };
+                        if (e.target.value) next[c] = e.target.value;
+                        else delete next[c];
+                        setProtect(next);
+                      }}
+                    />
+                  </label>
+                ))}
               <label className="option">
                 Max slippage
                 <select value={bps} onChange={(e) => setBps(+e.target.value)}>
@@ -930,14 +968,19 @@ export default function Home() {
                   ))}
                 </select>
               </label>
-              <label className="option">
-                Delivery
-                <select value={mode} onChange={(e) => setMode(e.target.value)}>
-                  <option value="single">One payment</option>
-                  <option value="direct">Multiple transfers</option>
-                </select>
-              </label>
-              {mode === "direct" && (
+              {!self && (
+                <label className="option">
+                  Delivery
+                  <select
+                    value={mode}
+                    onChange={(e) => setMode(e.target.value)}
+                  >
+                    <option value="single">One payment</option>
+                    <option value="direct">Multiple transfers</option>
+                  </select>
+                </label>
+              )}
+              {!self && mode === "direct" && (
                 <p>
                   Checkouts and exchanges may credit only one part. Use this
                   only for personal transfers.
@@ -972,13 +1015,32 @@ export default function Home() {
                 </div>
               ))}
               <b>
-                Recipient receives {quote.intent.receiveAmount}{" "}
-                {quote.intent.receiveAsset}
+                {self ? "You receive" : "Recipient receives"}{" "}
+                {quote.intent.receiveAmount} {quote.intent.receiveAsset}
               </b>
               <p>
-                {quote.intent.mode === "single"
-                  ? "One payment"
-                  : "Multiple transfers"}{" "}
+                {self && (
+                  <>
+                    Estimated available after conversion ·{" "}
+                    {trim(
+                      fmt(
+                        units(
+                          balances.find((b) => b.coin === coin)?.available ??
+                            "0",
+                        ) +
+                          units(quote.intent.receiveAmount) -
+                          (coin === "XLM" ? BigInt(quote.plan.fee) : 0n),
+                      ),
+                    )}{" "}
+                    {coin}
+                    <br />
+                  </>
+                )}
+                {self
+                  ? "To your connected wallet"
+                  : quote.intent.mode === "single"
+                    ? "One payment"
+                    : "Multiple transfers"}{" "}
                 · Fee limit {trim(fmt(BigInt(quote.plan.fee)))} XLM ·{" "}
                 {Math.max(0, remaining)}s left
               </p>

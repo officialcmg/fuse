@@ -489,3 +489,40 @@ test("quote rejection codes describe observed routes, including mixed failures",
   s.recipient.USDC.room = 1n;
   await assert.rejects(plan(s), { code: "RECIPIENT_CAPACITY" });
 });
+
+test("self conversion delivers only new output and never pays the existing balance to itself", async () => {
+  const i = input.parse({
+    ...intent,
+    destination: source,
+    mode: "direct",
+    exclude: ["USDC"],
+    receiveAmount: "25",
+  });
+  const p = await plan(snapshot(), i);
+  const t = build(p);
+  assert.equal(t.operations.length, 3);
+  for (const op of t.operations) {
+    assert(op.type === "pathPaymentStrictReceive");
+    assert.equal(op.destination, source);
+    assert(!op.sendAsset.equals(asset("USDC")));
+  }
+  assert.equal(
+    p.legs.reduce((n, l) => n + units(l.output), 0n),
+    units("25"),
+  );
+  verify(t.toXDR(), p, i);
+  for (const bad of [
+    { ...i, exclude: [] },
+    { ...i, mode: "single" as const },
+    {
+      ...i,
+      destination: new MuxedAccount(new Account(source, "0"), "1").accountId(),
+    },
+  ]) {
+    assert(!input.safeParse(bad).success);
+    assert.throws(() => validate({ ...p, intent: bad }, bad));
+  }
+  const short = snapshot();
+  short.recipient.USDC.room = units("25") - 1n;
+  await assert.rejects(plan(short, i), /capacity/);
+});

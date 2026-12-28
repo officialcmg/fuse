@@ -153,11 +153,14 @@ export const input = z
     (i) =>
       (!i.destination.startsWith("M") ||
         StrKey.isValidMed25519PublicKey(i.destination)) &&
-      i.source !== base(i.destination) &&
+      (i.source !== base(i.destination) ||
+        (i.source === i.destination &&
+          i.mode === "direct" &&
+          i.exclude.includes(i.receiveAsset))) &&
       !Object.values(issuers).some(
         (a) => a === i.source || a === base(i.destination),
       ),
-    "Choose a different recipient. Issuer destinations are unsupported.",
+    "For your own G address, use direct mode and exclude the receive asset. Issuer addresses are unsupported.",
   )
   .refine(
     (i) =>
@@ -196,6 +199,13 @@ export function validate(
   now = Math.floor(Date.now() / 1000),
 ) {
   const out = i.receiveAsset;
+  if (base(i.destination) === i.source)
+    check(
+      i.destination === i.source &&
+        i.mode === "direct" &&
+        i.exclude.includes(out),
+      "Self-transfers must convert other assets only.",
+    );
   check(canonical(p.intent) === canonical(i), "Payment details changed.");
   check(
     Number.isSafeInteger(p.expires) && p.expires > now && p.expires <= now + 90,

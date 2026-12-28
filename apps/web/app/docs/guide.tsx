@@ -712,6 +712,14 @@ const { details, reserve, signers, xdr } = setup;`}
             when the recipient can sum all of them. Both modes are atomic.
           </p>
           <p>
+            To convert assets in your own wallet, set <code>destination</code>{" "}
+            to the same G address as <code>source</code>, choose{" "}
+            <code>direct</code> and include <code>receiveAsset</code> in{" "}
+            <code>exclude</code>. For example, if you hold 2 USDC and request 5
+            more, you finish with 7 USDC. Only the other assets fund the swaps.
+            Network fees still apply in XLM.
+          </p>
+          <p>
             Fuse uses Stellar’s{" "}
             <a href="https://developers.stellar.org/docs/build/guides/transactions/path-payments">
               strict-receive path payments
