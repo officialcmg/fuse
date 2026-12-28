@@ -147,3 +147,7 @@ Run `node --import tsx tests/load.mjs --relay` to simulate simultaneous groups o
 One API process admits 50 quote or capacity calculations at a time, with a queue of 100 waiting up to 12 seconds before reading account state. It allows 24 concurrent discovery reads, 20 other reads and 32 relay workflows. Up to 100 additional relay requests can wait nine seconds before fresh validation. Relay slots are released before receipt lookup. Excess work waits in bounded queues. HTTP 429 indicates a client limit and 503 indicates temporary unavailability. Observe Retry-After. Check submission status by hash before retrying. Provider quotas can bind before these concurrency limits. Track request timings, 429 and 503 counts, provider throttling and overdue payments.
 
 To enable shared limits and public market caching on Railway, add Redis in the production project and set the API's REDIS_URL to the private reference `${{Redis.REDIS_URL}}`. Redeploy the API. Verify expiring fuse:rate:* and fuse:market:* keys after a swap quote. Remove the variable and redeploy to revert. Without Redis or during connection failure, counters and cache operate locally. Each process has independent queues, cooldowns and in-flight deduplication. Reassess aggregate upstream capacity before adding replicas. PostgreSQL remains authoritative for payment state.
+
+## License
+
+[MIT](LICENSE)
