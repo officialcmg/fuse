@@ -45,6 +45,12 @@ try {
   }
   await page.goto(site + "/docs", { waitUntil: "networkidle" });
   await page.goto(site + "/docs/quotes");
+  const blocker = page.locator("#no-safe-route");
+  await blocker.waitFor();
+  await page
+    .getByText(/No safe route. Check available balances/)
+    .first()
+    .waitFor();
   const mode = page
     .getByRole("row")
     .filter({ has: page.getByRole("cell", { name: "mode", exact: true }) });

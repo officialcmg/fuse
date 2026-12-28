@@ -42,11 +42,11 @@ OpenAPI v1 covers assets, balances, capacity, quotes, unsigned builds, optional 
 - [x] Verify Hana 5.17.0.0, HOT Wallet 1.0.142, MetaMask 13.61.1.0 (pending requests opened manually), Rabet 1.8.0, Varial 5.55.0 and xBull 1.40.0 offline with disposable signers, both delivery modes and rejection. See the README for reproducible checks.
 - [x] Check Varial onboarding and LOBSTR mobile pairing through the published extensions, including access cancellation.
 - [ ] Verify interactive approvals in LOBSTR with a paired phone and compare authorized mainnet transfers with ledger receipts. Keep funding addresses, payment test data and results outside the repository.
-- [x] Deploy through private GitHub main to Vercel and Railway. Configure DNS, TLS, private database connection, migrations, IP limits, redacted request timings, job lock, optional developer key accounting, health check and secondary path lookup. Test restore and prior-image startup on disposable infrastructure.
+- [x] Deploy through GitHub main to Vercel and Railway. Configure DNS, TLS, private database connection, migrations, IP limits, redacted request timings, job lock, optional developer key accounting, health check and secondary path lookup. Test restore and prior-image startup on disposable infrastructure.
 - [x] Validate provider-managed production backup schedules, isolated production backup recovery and production API rollback.
-- [x] Verify delivery of a synthetic availability warning in the private GitHub Actions project. The workflow checks the site and API every two hours. Personal email or mobile delivery depends on the owner’s notification settings. The service runs with one API instance and one database. Secondary Horizon lookup only covers path fallback and corroborating expiry.
+- [x] Verify delivery of a synthetic availability warning in GitHub Actions. The workflow checks the site and API every two hours. Personal email or mobile delivery depends on the owner’s notification settings. The service runs with one API instance and one database. Secondary Horizon lookup only covers path fallback and corroborating expiry.
 - [x] Review signing boundaries, setup permissions, retry safety, dependency audit and deployment context. Document fresh-clone steps in README. No previous independent audit ledger was available for this review.
-- [ ] Obtain external review before broad release. Keep source private until owner authorizes publication. Full Orbit requires public source before submission.
+- [ ] Obtain external review before broad release.
 
 ### Implementation evidence
 

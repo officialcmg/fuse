@@ -752,6 +752,42 @@ const { details, reserve, signers, xdr } = setup;`}
         </>,
       ),
       block(
+        "no-safe-route",
+        "When balances cannot cover a payment",
+        <>
+          <p>
+            If the router cannot cover the full amount within the spending
+            limits, <code>POST /quotes</code> returns <code>422</code> with an
+            error instead of a payment ID. For example, requesting 100 USDC from
+            a wallet holding only 1 USDC and 1 XLM can return this response.
+          </p>
+          <Code
+            data={{
+              error:
+                "No safe route. Check available balances, price limits or try a smaller payment.",
+            }}
+          />
+          <p>
+            The same message can mean limited liquidity, protected balances or a
+            price limit. Other payment checks also return <code>422</code>. Show
+            the reason and avoid matching on the exact wording.
+          </p>
+          <p>
+            Offer to <a href="#capacity">estimate capacity</a>, change the
+            funding settings or let the user enter a smaller amount. Request a
+            fresh quote before continuing. Never reduce an invoice amount
+            automatically.
+          </p>
+          <p>
+            To reproduce this without a wallet, open the{" "}
+            <a href="/app/demo">demo</a>, leave the default balances and enter{" "}
+            <code>100</code> USDC. See{" "}
+            <a href="/docs/errors#routing">other payment blockers</a> for
+            trustline and account checks.
+          </p>
+        </>,
+      ),
+      block(
         "capacity",
         "Estimate capacity",
         <>
@@ -1287,8 +1323,11 @@ const response = await fetch("${base}/assets", {
           <ul>
             <li>
               <b>No safe route.</b> Check spendable balances, fees, exclusions
-              and receiving room. Liquidity can change. Try a fresh quote later
-              or ask the user to approve a different amount.
+              and receiving room. Liquidity can change. See the{" "}
+              <a href="/docs/quotes#no-safe-route">
+                quote response and recovery steps
+              </a>
+              .
             </li>
             <li>
               <b>Open offers.</b> Fuse blocks conversions when the sender has

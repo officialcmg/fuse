@@ -1,14 +1,74 @@
 # Fuse
 
-Pay a Stellar address from multiple balances in one atomic transaction. The recipient specifies an exact amount. The sender reviews hard maximums and signs locally.
+**Pay one Stellar address from several balances in a single transaction.**
 
-[Website](https://fuse.chrismg.dev) · [App](https://fuse.chrismg.dev/app) · [Developer guide](https://fuse.chrismg.dev/docs) · [OpenAPI](https://api.fuse.chrismg.dev/openapi.json) · [Release checklist](PLAN.md)
+You owe 20 USDC and only have 8 USDC. The rest of your money is in XLM, EURC and PYUSD. Fuse finds a way to cover the remaining 12 USDC, shows the most you could spend from each balance and asks for one wallet signature.
 
-## Try a quote without a wallet
+[Try the interactive demo](https://fuse.chrismg.dev/app/demo) · [Send a payment](https://fuse.chrismg.dev/app) · [Developer docs](https://fuse.chrismg.dev/docs) · [OpenAPI](https://api.fuse.chrismg.dev/openapi.json) · [CI](https://github.com/officialcmg/fuse/actions/workflows/check.yml)
 
-Open [Try demo](https://fuse.chrismg.dev/app/demo) from the Send screen. Compare 5 USDC with 20 USDC, then edit any balance or change the recipient asset. The demo uses the production router and live Stellar market data. Rates and route availability change.
+[![Fuse demo showing three swaps plus 8 USDC already held to deliver exactly 20 USDC](.github/assets/demo.png)](https://fuse.chrismg.dev/app/demo)
 
-`POST /v1/demo` accepts simulated spendable balances after reserves. Both simulated accounts have all assets enabled. It returns an indicative breakdown with no payment ID, XDR or submission step. The demo accepts up to six digits before the decimal point and seven after it, with 24 requests per minute per IP.
+## Try it in a minute
+
+1. Open the [demo](https://fuse.chrismg.dev/app/demo). Choose **5 USDC**. The simulated wallet can pay from USDC alone.
+2. Choose **20 USDC**. Compare each estimated debit with its maximum. The **Contributes** column shows how the inputs add up to the requested amount.
+3. Set the EURC balance to zero and select **Preview route**. See whether the other assets can still cover the payment. Use **Reset** to restore the example.
+
+The balances and recipient are simulated. The router uses live Stellar mainnet liquidity, so routes and prices change. The demo never asks for a wallet, creates a signable transaction or sends funds.
+
+## How settlement works
+
+In the default `single` mode, Fuse uses Stellar's native strict-receive path payments to convert the shortfall into the requested asset in the sender's account. One final payment delivers the exact amount to the recipient. Conversions can use Stellar order books and liquidity pools. No custom smart contract or pooled custody is required.
+
+```mermaid
+sequenceDiagram
+    participant App as App
+    participant API as Fuse API
+    participant Wallet
+    participant Network as Stellar via Horizon
+    App->>API: Request exact output
+    API->>Network: Read account state and market paths
+    API-->>App: Quote, input caps and transaction hash
+    App->>API: Build reviewed quote
+    API-->>App: Unsigned XDR
+    App->>Wallet: Verify and request one signature
+    Wallet-->>App: Signed XDR
+    App->>API: Verify signature and submit
+    API->>Network: Recheck and relay the signed transaction
+    Network-->>API: Ledger result and operations
+    API-->>App: Receipt with actual debits
+```
+
+- **Atomic settlement.** If a swap exceeds its cap, none of the payment operations take effect. An included failed transaction can still consume a network fee and sequence number.
+- **Exact asset identities.** Fuse supports XLM and pinned issuers of USDC, EURC and PYUSD. The recipient needs an authorized trustline with enough room for an issued asset. In `single` mode the sender also needs room to receive the converted amount. [Asset requirements](https://fuse.chrismg.dev/docs/assets)
+- **Delivery options.** Use `single` for invoices and deposits. The optional `direct` mode can credit the recipient in several operations under one transaction hash. Check that the recipient can reconcile them. [Delivery modes](https://fuse.chrismg.dev/docs/quotes#modes)
+
+## Make a read-only API request
+
+```sh
+curl -sS https://api.fuse.chrismg.dev/v1/demo \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "balances": {"USDC":"8","XLM":"50","EURC":"4","PYUSD":"4"},
+    "receiveAsset":"USDC",
+    "receiveAmount":"20"
+  }'
+```
+
+Read `legs[].estimate` and `legs[].cap` in the input asset, and `legs[].output` in the recipient asset. Amounts are decimal strings. The preview accepts up to six whole digits and seven decimal places, with 24 requests per minute per IP. It returns no payment ID or XDR.
+
+For real payments follow the [integration guide](https://fuse.chrismg.dev/docs/quickstart). A quote can return [HTTP 422 when no safe route is available](https://fuse.chrismg.dev/docs/quotes#no-safe-route). After submission, track the original hash before considering any replacement.
+
+## Explore the code
+
+| Component | Where to start |
+| --- | --- |
+| Route search and spending limits | [Router](apps/api/router.ts) · [Stellar market data](apps/api/network.ts) |
+| Transaction construction and independent verification | [Shared core](packages/core/index.ts) |
+| Quote lifecycle, relay and reconciliation | [HTTP API](apps/api/main.ts) · [Traffic limits](apps/api/traffic.ts) |
+| Payment interface and wallet adapters | [App](apps/web/app/app/page.tsx) · [Wallets](apps/web/app/wallet.ts) |
+| Wallet-free preview | [Demo UI](apps/web/app/app/demo/page.tsx) · [Read-only endpoint](apps/api/demo.ts) |
+| Correctness checks | [Tests](tests) · [Arithmetic checks and retry model](verification) · [Verification scope](PLAN.md) |
 
 ## Run locally
 
@@ -63,7 +123,7 @@ Verify published checksums when available. The signing tests generate unfunded a
 
 ## Deployment and recovery
 
-Vercel builds apps/web from private GitHub main. Railway builds the API Dockerfile from the root and checks /health/ready against PostgreSQL. Set DATABASE_URL from the private PostgreSQL service and PORT to 8080. No signing material is required.
+Vercel builds apps/web from the GitHub `main` branch. Railway builds the API Dockerfile from the root and checks /health/ready against PostgreSQL. Set DATABASE_URL from the private PostgreSQL service and PORT to 8080. No signing material is required.
 
 If an incident affects settlement, set RELAY_DISABLED=true and redeploy before investigating, preserve pending rows, and reconcile transaction hashes against Horizon before resuming. Roll back to the last healthy deployment in each provider's deployment history. Keep schema changes backward compatible. Restore backups into a separate database first and check pending hashes and unique indexes before switching. Never assume a missing row proves that a payment failed.
 
