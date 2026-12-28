@@ -4,6 +4,7 @@ import {
   ArrowUpRight,
   ArrowDownLeft,
   History,
+  Info,
   ChevronDown,
   Wallet,
   BookOpen,
@@ -44,6 +45,19 @@ import { Logo, Token, Flow } from "../ui";
 import { api, ApiError } from "../api";
 const short = (s: string) => s.slice(0, 6) + "…" + s.slice(-5);
 const trim = (s: string) => s.replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "");
+type Reserve = {
+  total: string;
+  account: string;
+  trustlines: Coin[];
+  other: string;
+  sponsoring: string;
+  sponsored: string;
+  sellingLiabilities: string;
+};
+function xlm(value: string) {
+  const [whole, fraction = ""] = trim(value).split(".");
+  return whole + "." + fraction.padEnd(2, "0") + " XLM";
+}
 type Balance = {
   balance: string;
   coin: Coin;
@@ -165,6 +179,7 @@ export default function Home() {
     [status, setStatus] = useState<Status>(),
     [history, setHistory] = useState<string[]>([]),
     [copied, setCopied] = useState(false),
+    [reserve, setDetails] = useState<Reserve>(),
     [baseReserve, setReserve] = useState(""),
     [buffer, setBuffer] = useState(defaultXlmBuffer),
     [useMax, setUseMax] = useState(false),
@@ -182,7 +197,7 @@ export default function Home() {
   const self = !!source && destination === source;
   const [prices, setPrices] = useState<Record<Coin, string>>();
   useEffect(() => {
-    if (!source || self || tab !== "Send") return;
+    if (!source || tab !== "Send") return;
     let cancelled = false;
     async function update() {
       const data = await api("prices").catch(() => undefined);
@@ -195,7 +210,7 @@ export default function Home() {
       clearInterval(timer);
       setPrices(undefined);
     };
-  }, [source, self, tab, balances]);
+  }, [source, tab, balances]);
   const remaining = quote ? quote.plan.expires - clock : 0;
   const pending = status && !terminal(status.status);
   const [notice, setNotice] = useState("");
@@ -384,6 +399,7 @@ export default function Home() {
   async function refresh(address: string, connecting = false) {
     const data = await api("balances/" + address);
     if (!connecting && activeWallet.current !== address) return [];
+    setDetails(data.reserve);
     setReserve(data.baseReserve);
     setBalances(data.balances);
     return data.balances as Balance[];
@@ -478,6 +494,8 @@ export default function Home() {
       setUseMax(true);
     }
     setClock(Math.floor(Date.now() / 1000));
+    setReserve(latest.baseReserve);
+    setDetails(latest.reserve);
     setBalances(latest.balances);
     if (fillOnly) return;
     const previousAmount =
@@ -576,18 +594,14 @@ export default function Home() {
     await refresh(source).catch(() => {});
   }
   const existing = balances.find((b) => b.coin === coin && b.enabled)?.balance;
-  const active = balances
-    .map((b) =>
-      self && b.coin === coin
-        ? { ...b, available: b.balance ?? b.available }
-        : b,
-    )
-    .filter(
-      (b) =>
-        b.enabled &&
-        units(b.available) > 0n &&
-        ((self && b.coin === coin) || !exclude.includes(b.coin)),
-    );
+  const native = balances.find((b) => b.coin === "XLM");
+  // Final targets use the full balance. Funding rows always show spendable units.
+  const active = balances.filter(
+    (b) =>
+      b.enabled &&
+      units(b.available) > 0n &&
+      ((self && b.coin === coin) || !exclude.includes(b.coin)),
+  );
   const usd = estimatedUSD(active, prices, protect);
   const rows = connected
     ? active
@@ -723,13 +737,11 @@ export default function Home() {
               <div className="ticket">
                 <div className="labels">
                   <span>
-                    {self
-                      ? "Balances"
-                      : source
-                        ? usd
-                          ? `Available (${usd})`
-                          : "Available"
-                        : "Example balances"}
+                    {source
+                      ? usd
+                        ? `Available (${usd})`
+                        : "Available"
+                      : "Example balances"}
                   </span>
                   <label htmlFor="payment-amount">
                     {self ? "Final balance" : "Recipient receives"}
@@ -783,6 +795,16 @@ export default function Home() {
                     </button>
                     {useMax && <span role="status">Max updates at review</span>}
                   </div>
+                )}
+                {source && reserve && native && (
+                  <button
+                    className="reserve-link"
+                    aria-haspopup="dialog"
+                    onClick={() => setModal("Stellar reserve")}
+                  >
+                    {xlm(reserve.total)} reserved by Stellar{" "}
+                    <Info size={15} aria-hidden />
+                  </button>
                 )}
               </div>
               {error &&
@@ -1008,6 +1030,62 @@ export default function Home() {
           </button>
         </div>
         <div className="stack">
+          {modal === "Stellar reserve" && reserve && native && (
+            <>
+              <p>
+                Stellar requires a minimum XLM balance. This XLM stays in your
+                wallet and cannot be spent while reserved.
+              </p>
+              <dl className="reserve-list">
+                <dt>Account minimum</dt>
+                <dd>{xlm(reserve.account)}</dd>
+                {reserve.trustlines.map((asset) => (
+                  <div key={asset}>
+                    <dt>{asset} trustline</dt>
+                    <dd>{xlm(baseReserve)}</dd>
+                  </div>
+                ))}
+                {units(reserve.other) > 0n && (
+                  <div>
+                    <dt>Other account entries</dt>
+                    <dd>{xlm(reserve.other)}</dd>
+                  </div>
+                )}
+                {units(reserve.sponsoring) > 0n && (
+                  <div>
+                    <dt>You sponsor</dt>
+                    <dd>{xlm(reserve.sponsoring)}</dd>
+                  </div>
+                )}
+                {units(reserve.sponsored) > 0n && (
+                  <div>
+                    <dt>Covered by sponsors</dt>
+                    <dd>−{xlm(reserve.sponsored)}</dd>
+                  </div>
+                )}
+                <dt>Total reserved</dt>
+                <dd>{xlm(reserve.total)}</dd>
+              </dl>
+              <dl className="reserve-list">
+                <dt>Wallet balance</dt>
+                <dd>{xlm(native.balance)}</dd>
+                <dt>Stellar reserve</dt>
+                <dd>−{xlm(reserve.total)}</dd>
+                {units(reserve.sellingLiabilities) > 0n && (
+                  <div>
+                    <dt>Committed to offers</dt>
+                    <dd>−{xlm(reserve.sellingLiabilities)}</dd>
+                  </div>
+                )}
+                <dt>Available XLM</dt>
+                <dd>{xlm(native.available)}</dd>
+              </dl>
+              <small>
+                Available XLM is shown before network fees and any extra amount
+                you choose to keep. An empty trustline still requires a reserve.
+              </small>
+            </>
+          )}
           {modal === "Enable " + coin && (
             <>
               <p>
@@ -1124,6 +1202,7 @@ export default function Home() {
                 onClick={() => {
                   switchWallet();
                   setBalances([]);
+                  setDetails(undefined);
                   setQuote(undefined);
                   open("");
                 }}

@@ -152,6 +152,15 @@ export const openapi = {
       z.object({
         ledger: num,
         baseReserve: str,
+        reserve: z.object({
+          total: str,
+          account: str,
+          trustlines: z.array(coin),
+          other: str,
+          sponsoring: str,
+          sponsored: str,
+          sellingLiabilities: str,
+        }),
         balances: z.array(
           z.object({
             coin,

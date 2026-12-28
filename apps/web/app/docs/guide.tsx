@@ -411,6 +411,16 @@ if (check.hash !== hash) throw new Error("Verification failed");`}
             reserve in XLM and one entry per supported asset in{" "}
             <code>balances</code>.
           </p>
+          <p>
+            The <code>reserve</code> object explains the XLM minimum. Add
+            <code> account</code>, one <code>baseReserve</code> for each
+            supported asset in <code>trustlines</code>, <code>other</code>
+            (all remaining entries) and <code>sponsoring</code>. Subtract
+            <code> sponsored</code> to get <code>total</code>. Amounts are XLM
+            decimal strings. <code>sellingLiabilities</code> reduces available
+            XLM separately. For self-payments, use the full output balance for
+            the final target and the available amounts for funding estimates.
+          </p>
           <Code
             js={
               'const account = await api("/balances/" + intent.source);\nconsole.table(account.balances);'

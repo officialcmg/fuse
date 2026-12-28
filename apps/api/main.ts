@@ -42,6 +42,7 @@ import {
   noOffers,
   paths,
   portfolio,
+  reserveDetails,
   prices,
   query,
   snapshot,
@@ -149,6 +150,7 @@ app.get("/v1/balances/:source", async (req) => {
   return {
     ledger: l.ledger,
     baseReserve: fmt(l.reserve),
+    reserve: reserveDetails(a, l.reserve),
     balances: coins.map((coin) => ({
       coin,
       enabled: b[coin].enabled,

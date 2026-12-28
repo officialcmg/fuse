@@ -151,6 +151,13 @@ async function call(path: string, data?: unknown, expected = 200) {
   return x;
 }
 try {
+  const wallet = await call("balances/" + source);
+  assert.equal(wallet.reserve.total, "1.0000000");
+  assert.deepEqual(wallet.reserve.trustlines, []);
+  assert.equal(
+    wallet.balances.find((b: any) => b.coin === "XLM").available,
+    "99.0000000",
+  );
   assert.deepEqual((await call("prices")).usd, {
     XLM: "1.0000000",
     EURC: "1.0000000",

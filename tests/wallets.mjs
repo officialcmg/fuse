@@ -65,10 +65,19 @@ try {
           reads++;
           json = {
             baseReserve: "0.5000000",
+            reserve: {
+              total: "1.5000000",
+              account: "1.0000000",
+              trustlines: ["USDC"],
+              other: "0",
+              sponsoring: "0",
+              sponsored: "0",
+              sellingLiabilities: "0",
+            },
             balances: ["USDC", "XLM"].map((coin) => ({
               coin,
               available: "50",
-              balance: "50.0000000",
+              balance: coin === "XLM" ? "51.5000000" : "50.0000000",
               enabled: scenario !== "setup" || reads > 1 || coin === "XLM",
             })),
           };
@@ -340,8 +349,18 @@ try {
         console.log("wrong network rejected");
         continue;
       }
-      if (scenario === "Varial") {
+      async function checkReserve() {
         await page.getByText("Available (≈$56.25)").waitFor();
+        await page
+          .getByRole("button", { name: "1.50 XLM reserved by Stellar" })
+          .click();
+        await page.getByText("USDC trustline", { exact: true }).waitFor();
+        await page.getByText("51.50 XLM", { exact: true }).waitFor();
+        await page.getByText("50.00 XLM", { exact: true }).waitFor();
+        await page.getByRole("button", { name: "Close", exact: true }).click();
+      }
+      if (scenario === "Varial") {
+        await checkReserve();
         await page.getByRole("button", { name: "Max", exact: true }).click();
         await page.getByText("Max updates at review").waitFor();
         await page.locator("#payment-amount").fill("20.00");
@@ -354,6 +373,11 @@ try {
         await page.reload({ waitUntil: "networkidle" });
         await page.getByText("Send to my wallet").click();
         await page.getByText(/You already have 50 USDC/).waitFor();
+        await checkReserve();
+        await page.getByLabel("Receive asset").selectOption("XLM");
+        await page.getByText(/You already have 51.5 XLM/).waitFor();
+        await page.getByText("Available (≈$56.25)").waitFor();
+        await page.getByLabel("Receive asset").selectOption("USDC");
         await page.getByText("Edit funding").click();
         const buffer = page.getByLabel("Max buffer (XLM)");
         assert.equal(await buffer.inputValue(), "0.01");

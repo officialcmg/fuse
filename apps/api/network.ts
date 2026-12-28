@@ -78,9 +78,31 @@ function identify(a: any) {
       : a.asset_code === c && a.asset_issuer === issuers[c],
   );
 }
+function minimumBalance(a: any, reserve: bigint) {
+  return (
+    reserve * BigInt(2 + a.subentry_count + a.num_sponsoring - a.num_sponsored)
+  );
+}
+
+export function reserveDetails(a: any, reserve: bigint) {
+  const trustlines = coins.filter(
+    (coin) =>
+      coin !== "XLM" && a.balances.some((b: any) => identify(b) === coin),
+  );
+  const native = a.balances.find((b: any) => b.asset_type === "native");
+  return {
+    total: fmt(minimumBalance(a, reserve)),
+    account: fmt(2n * reserve),
+    trustlines,
+    other: fmt(BigInt(a.subentry_count - trustlines.length) * reserve),
+    sponsoring: fmt(BigInt(a.num_sponsoring) * reserve),
+    sponsored: fmt(BigInt(a.num_sponsored) * reserve),
+    sellingLiabilities: fmt(units(native.selling_liabilities)),
+  };
+}
+
 export function portfolio(a: any, reserve: bigint) {
-  const locked =
-    reserve * BigInt(2 + a.subentry_count + a.num_sponsoring - a.num_sponsored);
+  const locked = minimumBalance(a, reserve);
   return table((c) => {
     const b = a.balances.find((v: any) => identify(v) === c);
     if (!b) return { enabled: false, free: 0n, room: 0n };

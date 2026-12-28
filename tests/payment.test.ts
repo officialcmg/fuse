@@ -30,7 +30,7 @@ import {
   table,
   type Snapshot,
 } from "../apps/api/router.ts";
-import { portfolio, references } from "../apps/api/network.ts";
+import { portfolio, references, reserveDetails } from "../apps/api/network.ts";
 const key = Keypair.random(),
   source = key.publicKey(),
   destination = Keypair.random().publicKey();
@@ -743,4 +743,43 @@ test("Max keeps the larger floor, accepts zero and enforces the last stroop at r
   s.funds.XLM.free -= 2n;
   await assert.rejects(run(), { code: "INSUFFICIENT_XLM" });
   assert.equal((await run("0")).intent.receiveAmount, "0.0099999");
+});
+
+test("reserve breakdown includes empty lines, other entries and sponsorship, excluding offers from the minimum", () => {
+  const account = {
+    subentry_count: 6,
+    num_sponsoring: 1,
+    num_sponsored: 2,
+    balances: [
+      {
+        asset_type: "native",
+        balance: "8",
+        selling_liabilities: "1.25",
+        buying_liabilities: "0",
+      },
+      ...(["USDC", "EURC", "PYUSD"] as const).map((coin) => ({
+        asset_code: coin,
+        asset_issuer: asset(coin).getIssuer(),
+        balance: "0",
+        limit: "10",
+        buying_liabilities: "0",
+        selling_liabilities: "0",
+      })),
+    ],
+  };
+  const base = units("0.5");
+  const r = reserveDetails(account, base);
+  assert.deepEqual(r.trustlines.sort(), ["EURC", "PYUSD", "USDC"]);
+  assert.equal(r.other, "1.5000000");
+  assert.equal(r.total, "3.5000000");
+  assert.equal(
+    units(r.total),
+    units(r.account) +
+      BigInt(r.trustlines.length) * base +
+      units(r.other) +
+      units(r.sponsoring) -
+      units(r.sponsored),
+  );
+  assert.equal(portfolio(account, base).XLM.free, units("3.25"));
+  assert.equal(r.sellingLiabilities, "1.2500000");
 });
