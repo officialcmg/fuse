@@ -871,6 +871,12 @@ const { details, reserve, signers, xdr } = setup;`}
             }
           />
           <p>
+            Fill the amount field without opening a wallet prompt. If the user
+            keeps Max selected, request a fresh maximum at review and highlight
+            any change. When the user edits the amount, switch to{" "}
+            <code>POST /quotes</code> for that exact amount.
+          </p>
+          <p>
             Show <code>amount</code>, each debit limit and the network fee for
             review. Use the returned <code>id</code> with{" "}
             <code>POST /build</code>. Request a fresh maximum after expiry or

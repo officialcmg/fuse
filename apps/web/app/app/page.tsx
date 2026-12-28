@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import {
+  wallet as publicAddress,
   issuers,
   coins,
   input,
@@ -40,7 +41,14 @@ import { api, ApiError } from "../api";
 const short = (s: string) => s.slice(0, 6) + "…" + s.slice(-5);
 const trim = (s: string) => s.replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "");
 type Balance = { coin: Coin; available: string; enabled: boolean };
-type Quote = { id: string; hash: string; plan: Plan; intent: Intent };
+type Quote = {
+  maximum?: boolean;
+  previousAmount?: string;
+  id: string;
+  hash: string;
+  plan: Plan;
+  intent: Intent;
+};
 type Status = {
   hash: string;
   status: string;
@@ -65,6 +73,7 @@ const nav = [
   ["Activity", History],
 ] as const;
 const terminal = (s: string) => ["confirmed", "failed", "expired"].includes(s);
+const walletKey = "fuse.mainnet.wallet";
 const historyKey = (address: string) => "fuse.transactions." + address;
 const activeKey = (address: string) => "fuse.unresolved." + address;
 function stored(address: string): string[] {
@@ -121,10 +130,8 @@ export default function Home() {
     [history, setHistory] = useState<string[]>([]),
     [copied, setCopied] = useState(false),
     [baseReserve, setReserve] = useState(""),
-    [capacity, setCapacity] = useState<{
-      indicative: string;
-      portfolioUSD: string;
-    }>();
+    [useMax, setUseMax] = useState(false),
+    [restored, setRestored] = useState(false);
   const retry = useRef<{
     hash: string;
     id: string;
@@ -142,7 +149,7 @@ export default function Home() {
   const [checkAgain, recheck] = useState(0);
   const activeWallet = useRef("");
   const revision = useRef(0);
-  const maxRequested = useRef(false);
+
   function switchWallet(wallet?: Connected) {
     const address = wallet?.address ?? "";
     const saved = address && localStorage.getItem(activeKey(address));
@@ -150,6 +157,13 @@ export default function Home() {
       throw Error(
         "Invalid recovery hash. Check your wallet activity before continuing.",
       );
+    if (wallet)
+      sessionStorage.setItem(
+        walletKey,
+        JSON.stringify({ name: wallet.name, address }),
+      );
+    else sessionStorage.removeItem(walletKey);
+    setRestored(false);
     activeWallet.current = address;
     retry.current = null;
     if (self && address !== source) setDestination("");
@@ -168,6 +182,26 @@ export default function Home() {
     if (q.has("to")) setDestination(q.get("to") || "");
     if (coins.includes(q.get("asset") as Coin)) setCoin(q.get("asset") as Coin);
     if (q.has("amount")) setAmount(q.get("amount") || "");
+    // Restore the public selection without triggering a provider consent popup.
+    // A restored address is not proof of access. Verify the signer before relay.
+    const raw = sessionStorage.getItem(walletKey);
+    if (!raw || activeWallet.current) return;
+    try {
+      const { address, name } = JSON.parse(raw);
+      if (!names.includes(name) || !publicAddress.safeParse(address).success) {
+        sessionStorage.removeItem(walletKey);
+        return;
+      }
+      switchWallet({ address, name });
+      setRestored(true);
+      refresh(address).catch(() => {
+        if (activeWallet.current === address)
+          setError("Could not load balances. Open My wallet to refresh.");
+      });
+    } catch {
+      sessionStorage.removeItem(walletKey);
+      setError("Could not restore your wallet. Reconnect to continue.");
+    }
   }, []);
   useEffect(() => {
     if (modal) dialog.current?.showModal();
@@ -255,7 +289,6 @@ export default function Home() {
   }, [status, source, checkAgain, pending]);
   useEffect(() => {
     revision.current++;
-    setCapacity(undefined);
   }, [
     coin,
     amount,
@@ -269,6 +302,9 @@ export default function Home() {
     memoType,
     tab,
   ]);
+  useEffect(() => {
+    setUseMax(false);
+  }, [coin, destination, source, mode, protect, exclude, bps, memo, memoType]);
   function open(m: string) {
     setError("");
     setModal(m);
@@ -315,24 +351,27 @@ export default function Home() {
       throw Error(parsed.error.issues[0]?.message || "Check payment details.");
     return parsed.data;
   }
-  async function review(maximum = false) {
-    if (maximum && !destination)
+  async function fillMax() {
+    if (!destination)
       throw Error(
         "Enter a recipient address or choose Send to my wallet first.",
       );
-    const i = intent(maximum ? "0.0000001" : amount);
-    maxRequested.current = maximum;
+    return requestPlan(intent("0.0000001"), true, true);
+  }
+  async function review() {
+    const i = intent();
     if (
       (self || i.mode === "single") &&
       coin !== "XLM" &&
+      balances.length &&
       !balances.some((b) => b.coin === coin && b.enabled)
     ) {
       open("Enable " + coin);
       return;
     }
-    return requestPlan(i, maximum);
+    return requestPlan(i, useMax);
   }
-  async function requestPlan(i: Intent, maximum = false) {
+  async function requestPlan(i: Intent, maximum = false, fillOnly = false) {
     const version = revision.current;
     const { receiveAmount: _amount, ...settings } = i;
     const q = maximum
@@ -365,10 +404,16 @@ export default function Home() {
     }
     if (version !== revision.current || activeWallet.current !== source)
       throw Error("Payment details changed. Request a new quote.");
-    if (maximum) setAmount(trim(i.receiveAmount));
+    if (maximum) {
+      setAmount(trim(i.receiveAmount));
+      setUseMax(true);
+    }
     setClock(Math.floor(Date.now() / 1000));
     setBalances(latest.balances);
-    setQuote({ ...q, intent: i });
+    if (fillOnly) return;
+    const previousAmount =
+      maximum && units(amount) !== units(i.receiveAmount) ? amount : undefined;
+    setQuote({ ...q, intent: i, maximum, previousAmount });
     open("Review payment");
   }
   async function pay() {
@@ -378,7 +423,32 @@ export default function Home() {
       "Check the previous payment before signing.",
     );
     const { plan, intent, id, hash } = quote;
-    const { xdr } = await api("build", { id });
+    let xdr: string;
+    try {
+      xdr = (await api("build", { id })).xdr;
+    } catch (e) {
+      if (
+        quote.maximum &&
+        e instanceof ApiError &&
+        [
+          "ROUTE_CHANGED",
+          "QUOTE_EXPIRED",
+          "BALANCE_CHANGED",
+          "FEE_CHANGED",
+          "SEQUENCE_CHANGED",
+          "PRICE_LIMIT",
+          "SPEND_LIMIT",
+        ].includes(e.code ?? "")
+      ) {
+        setBusy("Updating maximum");
+        await requestPlan(intent, true);
+        setError(
+          "The previous quote changed. Review the updated amounts before signing.",
+        );
+        return;
+      }
+      throw e;
+    }
     check(
       hex(verify(xdr, plan, intent).hash()) === hash,
       "Transaction changed.",
@@ -401,6 +471,8 @@ export default function Home() {
         !localStorage.getItem(activeKey(source)),
       "Check the previous payment before sending.",
     );
+    setRestored(false);
+    setUseMax(false);
     const list = [hash, ...stored(source).filter((h) => h !== hash)].slice(
       0,
       25,
@@ -434,6 +506,9 @@ export default function Home() {
     }
     await refresh(source).catch(() => {});
   }
+  const existing = balances.find(
+    (b) => b.coin === coin && b.enabled,
+  )?.available;
   const active = balances.filter(
     (b) =>
       (!self || b.coin !== coin) &&
@@ -504,7 +579,10 @@ export default function Home() {
             : undefined,
       }}
       onFocus={(e) => e.target.select()}
-      onChange={(e) => setAmount(e.target.value)}
+      onChange={(e) => {
+        setUseMax(false);
+        setAmount(e.target.value);
+      }}
       placeholder="0.00"
     />
   );
@@ -605,11 +683,10 @@ export default function Home() {
                       {source && (
                         <button
                           className="max-amount"
+                          aria-pressed={useMax}
                           type="button"
                           disabled={!!busy || !!pending}
-                          onClick={() =>
-                            run("Finding maximum", () => review(true))
-                          }
+                          onClick={() => run("Finding maximum", fillMax)}
                         >
                           Max
                         </button>
@@ -623,30 +700,10 @@ export default function Home() {
                     <button onClick={() => open("Payment settings")}>
                       Edit funding
                     </button>
-                    <button
-                      disabled={!!busy}
-                      onClick={() =>
-                        run("Checking capacity", async () =>
-                          setCapacity(await api("capacity", intent())),
-                        )
-                      }
-                    >
-                      {capacity
-                        ? "Est. payable · " +
-                          trim(capacity.indicative) +
-                          " " +
-                          coin
-                        : "Estimate capacity"}
-                    </button>
+                    {useMax && <span role="status">Max updates at review</span>}
                   </div>
                 )}
               </div>
-              {capacity && (
-                <p className="hint">
-                  Available portfolio ≈ ${trim(capacity.portfolioUSD)} USD
-                  before exclusions. Payable capacity depends on liquidity.
-                </p>
-              )}
               {error &&
                 (errorCode === "RECIPIENT_ASSET_DISABLED" ||
                   errorCode === "RECIPIENT_CAPACITY") &&
@@ -734,18 +791,22 @@ export default function Home() {
                 </div>
               )}
               <p className="hint">
-                {self
-                  ? "Enter how much new " +
-                    coin +
-                    " to receive. Your existing " +
-                    coin +
-                    " stays in your wallet." +
-                    (coin === "XLM"
-                      ? " Network fees come out of your XLM balance."
-                      : "")
-                  : mode === "direct"
-                    ? "Multiple transfers · Only for compatible personal wallets."
-                    : "Sending to an exchange? Check if a memo is required."}
+                {self ? (
+                  <>
+                    Only other assets fund this conversion.{" "}
+                    {existing !== undefined && (
+                      <>
+                        You have {trim(existing)} {coin} available.{" "}
+                      </>
+                    )}
+                    The amount above is added to your balance.
+                    {coin === "XLM" && " Network fees are deducted in XLM."}
+                  </>
+                ) : mode === "direct" ? (
+                  "Multiple transfers · Only for compatible personal wallets."
+                ) : (
+                  "Sending to an exchange? Check if a memo is required."
+                )}
               </p>
               {pending ? (
                 <button
@@ -769,6 +830,12 @@ export default function Home() {
             </>
           ) : tab === "Receive" ? (
             <div className="stack">
+              {restored && (
+                <p className="hint">
+                  Check this saved address against your {connected?.name}{" "}
+                  account before sharing it.
+                </p>
+              )}
               {source ? (
                 <>
                   <div className="request">
@@ -892,10 +959,7 @@ export default function Home() {
                       current.some((b) => b.coin === coin && b.enabled),
                       "Trustline is missing or unauthorized. Check the issuer and refresh.",
                     );
-                    await requestPlan(
-                      intent(maxRequested.current ? "0.0000001" : amount),
-                      maxRequested.current,
-                    );
+                    await requestPlan(intent(), useMax);
                   })
                 }
               >
@@ -951,6 +1015,12 @@ export default function Home() {
           {modal === "My wallet" && (
             <>
               <code>{source}</code>
+              {restored && (
+                <p>
+                  Restored {connected?.name} address for this tab. Your wallet
+                  will confirm access when you sign.
+                </p>
+              )}
               <button className="option" onClick={() => copy(source)}>
                 {copied ? "Copied" : "Copy address"}
                 <Copy size={17} />
@@ -1053,7 +1123,14 @@ export default function Home() {
           {modal === "Review payment" && quote && (
             <>
               <code>{quote.intent.destination}</code>
-              {maxRequested.current && (
+              {quote.previousAmount && (
+                <strong role="status">
+                  Max changed from {quote.previousAmount} to{" "}
+                  {trim(quote.intent.receiveAmount)} {quote.intent.receiveAsset}
+                  . Check the updated amount before signing.
+                </strong>
+              )}
+              {quote.maximum && (
                 <p>
                   Max uses the largest verified route found. Fees and spending
                   limits are included. Some funds may remain.
@@ -1114,7 +1191,7 @@ export default function Home() {
                 disabled={!!busy}
                 onClick={() =>
                   remaining < 5
-                    ? run("Refreshing", () => review(maxRequested.current))
+                    ? run("Refreshing", review)
                     : run("Checking payment", pay)
                 }
               >

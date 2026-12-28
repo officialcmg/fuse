@@ -362,6 +362,7 @@ small {
   font-weight: 750;
   padding: 7px 10px;
 }
+.max-amount[aria-pressed="true"],
 .max-amount:hover {
   background: #e1ddff;
 }

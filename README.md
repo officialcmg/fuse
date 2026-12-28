@@ -41,7 +41,7 @@ sequenceDiagram
 
 - **Atomic settlement.** If a swap exceeds its cap, none of the payment operations take effect. An included failed transaction can still consume a network fee and sequence number.
 - **Exact asset identities.** Fuse supports XLM and pinned issuers of USDC, EURC and PYUSD. The recipient needs an authorized trustline with enough room for an issued asset. In `single` mode the sender also needs room to receive the converted amount. [Asset requirements](https://fuse.chrismg.dev/docs/assets)
-- **Max.** Choose a recipient and asset, then select Max to review the largest verified payment Fuse finds. Integrators can use [POST /v1/quotes/max](https://fuse.chrismg.dev/docs/quotes#max) without specifying an amount.
+- **Max.** Choose a recipient and asset, then select Max to fill the amount. Review payment recalculates Max and shows any change before signing. Edit the amount to fix it instead. Integrators can use [POST /v1/quotes/max](https://fuse.chrismg.dev/docs/quotes#max) without specifying an amount.
 - **Delivery options.** Use `single` for invoices and deposits. The optional `direct` mode can credit the recipient in several operations under one transaction hash. Check that the recipient can reconcile them. [Delivery modes](https://fuse.chrismg.dev/docs/quotes#modes)
 
 ## Make a read-only API request

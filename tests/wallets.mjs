@@ -39,7 +39,10 @@ try {
     const key = Keypair.random(),
       source = key.publicKey(),
       destination = Keypair.random().publicKey();
-    let reads = 0,
+    let maxCalls = 0,
+      approvals = 0,
+      builds = 0,
+      reads = 0,
       plan,
       xdr,
       hash,
@@ -94,10 +97,21 @@ try {
             quoted: now,
             ledger: 1,
           };
+          if (scenario === "Varial") {
+            if (maxCalls++ === 0) {
+              assert.equal(url.pathname, "/v1/quotes/max");
+              assert(!("receiveAmount" in plan.intent));
+              plan.intent.receiveAmount = "20";
+            } else {
+              assert.equal(url.pathname, "/v1/quotes");
+              assert.equal(plan.intent.receiveAmount, "20.00");
+            }
+          }
           if (scenario === "self") {
             assert.equal(url.pathname, "/v1/quotes/max");
             assert(!("receiveAmount" in plan.intent));
-            plan.intent.receiveAmount = "12";
+            plan.intent.receiveAmount = ["13", "12.5", "12"][maxCalls++];
+            plan.legs[1].output = plan.intent.receiveAmount;
             assert.equal(plan.intent.destination, source);
             assert.equal(plan.intent.mode, "direct");
             assert.deepEqual(plan.intent.exclude, ["USDC"]);
@@ -111,6 +125,12 @@ try {
           break;
         }
         case "build":
+          if (scenario === "self" && ++builds === 1)
+            return route.fulfill({
+              status: 422,
+              json: { code: "ROUTE_CHANGED", error: "Route changed." },
+              headers: { "access-control-allow-origin": "*" },
+            });
           json = { xdr, hash };
           break;
         case "status":
@@ -189,6 +209,7 @@ try {
       });
     });
     await page.exposeFunction("approveFixture", (raw) => {
+      approvals++;
       assert.equal(raw, xdr);
       if (scenario === "reject" || scenario.endsWith("-reject")) return "";
       const t = verify(raw, plan, plan.intent);
@@ -305,8 +326,20 @@ try {
         console.log("wrong network rejected");
         continue;
       }
+      if (scenario === "Varial") {
+        await page.getByRole("button", { name: "Max", exact: true }).click();
+        await page.getByText("Max updates at review").waitFor();
+        await page.locator("#payment-amount").fill("20.00");
+        await page
+          .getByText("Max updates at review")
+          .waitFor({ state: "hidden" });
+      }
       if (scenario === "self") {
+        await page.getByText("Send to my wallet").waitFor();
+        await page.reload({ waitUntil: "networkidle" });
         await page.getByText("Send to my wallet").click();
+        await page.getByText(/You have 50 USDC available/).waitFor();
+        assert.equal(await page.getByText("Estimate capacity").count(), 0);
         assert.equal(
           await page.getByLabel("Recipient address").inputValue(),
           source,
@@ -343,8 +376,16 @@ try {
         }
         await amount.fill("");
         await page.getByRole("button", { name: "Max", exact: true }).click();
-        await page.getByText(/Max uses the largest/).waitFor();
+        await page.getByText("Max updates at review").waitFor();
+        assert.equal(await page.locator("#payment-amount").inputValue(), "13");
+        assert.equal(await page.locator("dialog[open]").count(), 0);
+        assert.equal(approvals, 0);
+        await page.getByText("Review payment", { exact: true }).click();
+        await page.getByText(/Max changed from 13 to 12.5 USDC/).waitFor();
+        await page.getByText("Sign and send").click();
+        await page.getByText(/Max changed from 12.5 to 12 USDC/).waitFor();
         assert.equal(await page.locator("#payment-amount").inputValue(), "12");
+        assert.equal(approvals, 0);
         assert.equal(submissions, 0);
       } else await page.getByText("Review payment", { exact: true }).click();
       if (scenario === "self")
@@ -394,7 +435,6 @@ try {
             .click();
           await page.getByText(name, { exact: true }).click();
         };
-        await reconnect();
         await page.getByText("View pending payment").click();
         await page.getByText(/Fuse has no record/).waitFor();
         await page.getByLabel("Close", { exact: true }).click();
@@ -403,6 +443,13 @@ try {
           .filter({ hasText: source.slice(0, 6) })
           .click();
         await page.getByText("Disconnect", { exact: true }).click();
+        await page.reload({ waitUntil: "networkidle" });
+        assert.equal(
+          await page.evaluate(() =>
+            sessionStorage.getItem("fuse.mainnet.wallet"),
+          ),
+          null,
+        );
         await page.evaluate((address) => {
           window.fixtureAddress = address;
         }, other);
@@ -411,7 +458,10 @@ try {
         assert.equal(submissions, 1);
         missing = false;
         await page.reload({ waitUntil: "networkidle" });
-        await reconnect();
+        await page
+          .locator("header button")
+          .filter({ hasText: other.slice(0, 6) })
+          .waitFor();
         await page.getByText("Review payment", { exact: true }).waitFor();
         assert.equal(submissions, 1);
         await page.close();
