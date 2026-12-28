@@ -20,6 +20,9 @@ import {
 } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import {
+  defaultXlmBuffer,
+  withMaxBuffer,
+  xlmBuffer,
   wallet as publicAddress,
   issuers,
   coins,
@@ -135,6 +138,7 @@ export default function Home() {
     [history, setHistory] = useState<string[]>([]),
     [copied, setCopied] = useState(false),
     [baseReserve, setReserve] = useState(""),
+    [buffer, setBuffer] = useState(defaultXlmBuffer),
     [useMax, setUseMax] = useState(false),
     [restored, setRestored] = useState(false);
   const retry = useRef<{
@@ -302,6 +306,7 @@ export default function Home() {
     mode,
     protect,
     exclude,
+    buffer,
     bps,
     memo,
     memoType,
@@ -309,7 +314,7 @@ export default function Home() {
   ]);
   useEffect(() => {
     setUseMax(false);
-  }, [coin, destination, source, mode, protect, exclude, bps, memo, memoType]);
+  }, [coin, destination, source, memo, memoType]);
   function open(m: string) {
     setError("");
     setModal(m);
@@ -379,14 +384,23 @@ export default function Home() {
   async function requestPlan(i: Intent, maximum = false, fillOnly = false) {
     const version = revision.current;
     const { receiveAmount: _amount, ...settings } = i;
+    const keep = buffer.trim() || defaultXlmBuffer;
+    if (maximum)
+      check(
+        xlmBuffer.safeParse(keep).success,
+        "Enter a valid Max buffer in XLM with up to seven decimal places.",
+      );
     const q = maximum
-      ? await api("quotes/max", settings)
+      ? await api("quotes/max", { ...settings, xlmBuffer: keep })
       : await api("quotes", i);
     if (maximum)
-      i = input.parse({
-        ...settings,
-        receiveAmount: q.plan.intent.receiveAmount,
-      });
+      i = withMaxBuffer(
+        input.parse({
+          ...settings,
+          receiveAmount: q.plan.intent.receiveAmount,
+        }),
+        keep,
+      );
     validate(q.plan, i);
     const latest = await api("balances/" + source);
     if (self)
@@ -1108,6 +1122,31 @@ export default function Home() {
                     />
                   </label>
                 ))}
+              <div>
+                <label className="fund">
+                  Max buffer (XLM)
+                  <input
+                    aria-label="Max buffer (XLM)"
+                    inputMode="decimal"
+                    placeholder={defaultXlmBuffer}
+                    value={buffer}
+                    onChange={(e) => setBuffer(e.target.value)}
+                    onBlur={() => {
+                      if (!buffer.trim()) setBuffer(defaultXlmBuffer);
+                    }}
+                  />
+                </label>
+                <small className="hint">
+                  Max keeps this much XLM available for future fees. The larger
+                  of this and Keep XLM applies. Enter 0 to disable the buffer.
+                </small>
+                {buffer.trim() &&
+                  !xlmBuffer.safeParse(buffer.trim()).success && (
+                    <p role="alert">
+                      Use a nonnegative amount with up to seven decimal places.
+                    </p>
+                  )}
+              </div>
               <label className="option">
                 Max slippage
                 <select value={bps} onChange={(e) => setBps(+e.target.value)}>
@@ -1136,7 +1175,13 @@ export default function Home() {
                   only for personal transfers.
                 </p>
               )}
-              <button className="primary" onClick={() => open("")}>
+              <button
+                className="primary"
+                disabled={
+                  !!buffer.trim() && !xlmBuffer.safeParse(buffer.trim()).success
+                }
+                onClick={() => open("")}
+              >
                 Done
               </button>
             </>
@@ -1153,8 +1198,15 @@ export default function Home() {
               )}
               {quote.maximum && (
                 <p>
-                  Max uses the largest verified route found. Fees and spending
-                  limits are included. Some funds may remain.
+                  Max uses the largest verified route found.{" "}
+                  {units(quote.intent.protect.XLM ?? "0") > 0n ? (
+                    <>
+                      At least {trim(quote.intent.protect.XLM!)} XLM stays
+                      available after reserves and fees.
+                    </>
+                  ) : (
+                    <>No XLM is set aside for future fees.</>
+                  )}
                 </p>
               )}
               {quote.intent.memo && (

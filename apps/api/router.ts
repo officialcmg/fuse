@@ -1,4 +1,5 @@
 import {
+  withMaxBuffer,
   targetsBalance,
   type Coin,
   type Intent,
@@ -598,10 +599,17 @@ export async function route(
 // must also have a strict-receive quote before it can enter a signable plan.
 export async function maximum(
   s: Snapshot,
-  i: Intent,
+  request: Intent,
   prices: () => Promise<Rates>,
   lookup: Lookup,
+  xlmBuffer?: string,
 ): Promise<Plan> {
+  const i = withMaxBuffer(request, xlmBuffer);
+  check(
+    s.funds.XLM.free >= s.fee + units(i.protect.XLM ?? "0"),
+    "Leave enough XLM for the fee and the protected amount. Check the Max buffer and Keep XLM in funding settings.",
+    "INSUFFICIENT_XLM",
+  );
   const d = i.receiveAsset;
   const target = targetsBalance(i),
     start = starting(s, i);

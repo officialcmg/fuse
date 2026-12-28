@@ -546,7 +546,7 @@ test("Max uses all four eligible balances, funds the exact fee and respects both
       async (_, n) => [{ path: [], cost: n, out: n }],
     );
   const p = await run();
-  assert.equal(p.intent.receiveAmount, "32.9996000");
+  assert.equal(p.intent.receiveAmount, "32.9896000");
   assert.equal(p.legs.length, 4);
   assert.equal(p.fee, "4000");
   verify(build(p).toXDR(), p, p.intent);
@@ -673,12 +673,12 @@ test("Self Max and capacity count existing output exactly once and limit only ne
     { out: n, cost: n, path: [] },
   ];
   const p = await maximum(s, i, async () => rates, lookup);
-  assert.equal(p.intent.receiveAmount, "32.9997000");
+  assert.equal(p.intent.receiveAmount, "32.9897000");
   assert.equal(p.legs.length, 3);
   assert.equal(p.fee, "3000");
   verify(build(p).toXDR(), p, p.intent);
   assert.equal(
-    await route(s, i, async () => rates, lookup, true),
+    await route(s, p.intent, async () => rates, lookup, true),
     p.intent.receiveAmount,
   );
   s.funds.USDC.room = s.recipient.USDC.room = units("2");
@@ -713,4 +713,34 @@ test("Self XLM targets count the reserve and subtract the operation fee ceiling"
   );
   assert.equal(m.intent.receiveAmount, "15.4999000");
   verify(build(m).toXDR(), m, m.intent);
+});
+
+test("Max keeps the larger floor, accepts zero and enforces the last stroop at recheck", async () => {
+  const s = snapshot();
+  const i = input.parse({
+    ...intent,
+    receiveAsset: "XLM",
+    exclude: ["USDC", "EURC", "PYUSD"],
+  });
+  const fail = async () => {
+    throw Error("unexpected market request");
+  };
+  const run = (buffer?: string, keep = "0") =>
+    maximum(s, { ...i, protect: { XLM: keep } }, fail, fail, buffer);
+  const p = await run();
+  assert.equal(p.intent.receiveAmount, "9.9899000");
+  assert.equal(p.intent.protect.XLM, "0.01");
+  assert.equal(i.protect.XLM, undefined);
+  guard(p, s);
+  assert.equal((await run("0")).intent.receiveAmount, "9.9999000");
+  assert.equal((await run("0", "0.5")).intent.receiveAmount, "9.4999000");
+  assert.equal((await run("0.01", "0.5")).intent.receiveAmount, "9.4999000");
+  assert.equal((await run("0.5", "0.01")).intent.receiveAmount, "9.4999000");
+  s.funds.XLM.free--;
+  assert.throws(() => guard(p, s), { code: "BALANCE_CHANGED" });
+  s.funds.XLM.free = units("0.0101001");
+  assert.equal((await run()).intent.receiveAmount, "0.0000001");
+  s.funds.XLM.free -= 2n;
+  await assert.rejects(run(), { code: "INSUFFICIENT_XLM" });
+  assert.equal((await run("0")).intent.receiveAmount, "0.0099999");
 });

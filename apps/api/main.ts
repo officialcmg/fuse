@@ -203,23 +203,28 @@ async function market(i: Intent) {
   return r;
 }
 function parseQuote(req: FastifyRequest) {
-  return input.parse(
-    req.routeOptions.url === "/v1/quotes/max"
-      ? { ...maxInput.parse(req.body), receiveAmount: "0.0000001" }
-      : req.body,
-  );
+  if (req.routeOptions.url === "/v1/quotes/max") {
+    const { xlmBuffer, ...fields } = maxInput.parse(req.body);
+    return {
+      intent: input.parse({ ...fields, receiveAmount: "0.0000001" }),
+      xlmBuffer,
+    };
+  }
+  return { intent: input.parse(req.body), xlmBuffer: undefined };
 }
 async function quote(req: FastifyRequest) {
-  const i = parseQuote(req),
+  const { intent: i, xlmBuffer } = parseQuote(req),
     s = await snapshot(i);
-  const find = req.routeOptions.url === "/v1/quotes/max" ? maximum : route;
-  return find(s, i, () => market(i), paths(i.receiveAsset, s.ledger));
+  const lookup = paths(i.receiveAsset, s.ledger);
+  return xlmBuffer === undefined
+    ? route(s, i, () => market(i), lookup)
+    : maximum(s, i, () => market(i), lookup, xlmBuffer);
 }
 const costly = {
   preHandler: async (req: FastifyRequest) => {
     const dev = clients.get(req);
     const owner = dev ?? "ip:" + req.ip;
-    await limit("wallet:" + owner + ":" + parseQuote(req).source, 12);
+    await limit("wallet:" + owner + ":" + parseQuote(req).intent.source, 12);
     await limit("discovery:" + owner, dev ? 120 : 60);
   },
 };

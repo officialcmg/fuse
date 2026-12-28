@@ -98,6 +98,15 @@ try {
             quoted: now,
             ledger: 1,
           };
+          if (url.pathname === "/v1/quotes/max") {
+            const expected = scenario === "self" ? "0.05" : "0.01";
+            assert.equal(plan.intent.xlmBuffer, expected);
+            plan.intent.protect.XLM = expected;
+            delete plan.intent.xlmBuffer;
+          } else {
+            assert(!("xlmBuffer" in plan.intent));
+            assert(!plan.intent.protect.XLM);
+          }
           if (scenario === "Varial") {
             if (maxCalls++ === 0) {
               assert.equal(url.pathname, "/v1/quotes/max");
@@ -341,6 +350,13 @@ try {
         await page.reload({ waitUntil: "networkidle" });
         await page.getByText("Send to my wallet").click();
         await page.getByText(/You already have 50 USDC/).waitFor();
+        await page.getByText("Edit funding").click();
+        const buffer = page.getByLabel("Max buffer (XLM)");
+        assert.equal(await buffer.inputValue(), "0.01");
+        await buffer.fill("-1");
+        assert(await page.getByText("Done", { exact: true }).isDisabled());
+        await buffer.fill("0.05");
+        await page.getByText("Done", { exact: true }).click();
         await page.getByText("Final balance", { exact: true }).waitFor();
         assert.equal(await page.locator(".tokens .token").count(), 2);
         assert.equal(await page.getByText("Estimate capacity").count(), 0);
@@ -385,6 +401,7 @@ try {
         assert.equal(await page.locator("dialog[open]").count(), 0);
         assert.equal(approvals, 0);
         await page.getByText("Review payment", { exact: true }).click();
+        await page.getByText(/At least 0.05 XLM stays available/).waitFor();
         await page.getByText(/Max changed from 63 to 62.5 USDC/).waitFor();
         await page.getByText("Sign and send").click();
         await page.getByText(/Max changed from 62.5 to 62 USDC/).waitFor();

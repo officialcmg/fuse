@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  xlmBuffer,
   errorCodes,
   routeBlockers,
   coins,
@@ -7,7 +8,7 @@ import {
   setupInput,
 } from "@fuse/core";
 const { receiveAmount: _amount, ...maxFields } = input.shape;
-export const maxInput = z.strictObject(maxFields);
+export const maxInput = z.strictObject({ ...maxFields, xlmBuffer });
 const schema = (s: z.ZodType) =>
   z.toJSONSchema(s, { io: "input", unrepresentable: "any" });
 const str = z.string(),

@@ -923,6 +923,31 @@ const { details, reserve, signers, xdr } = setup;`}
             }
           />
           <p>
+            <code>xlmBuffer</code> is an optional decimal string for Max only.
+            It defaults to <code>"0.01"</code> XLM for future fees. Set it to{" "}
+            <code>"0"</code> to turn it off. Use up to seven decimal places. The
+            buffer stays in the wallet above reserves and the current fee limit.
+          </p>
+          <p>
+            Fuse uses the larger of <code>xlmBuffer</code> and{" "}
+            <code>protect.XLM</code>. For example, keeping <code>"1"</code> XLM
+            with a buffer of <code>"0.01"</code> keeps <code>1</code> XLM total.
+            Check the effective minimum in <code>plan.intent.protect.XLM</code>{" "}
+            (absent means zero). The sender must have this minimum plus the fee
+            available before swaps.
+          </p>
+          <Code
+            js={
+              'const custom = await api("/quotes/max", { ...settings, xlmBuffer: "0.05" });\nconst keep = custom.plan.intent.protect.XLM ?? "0";'
+            }
+          />
+          <p>
+            At a fee bid of <code>0.0001 XLM</code> per operation,{" "}
+            <code>0.01 XLM</code> covers the fee limits of <code>25</code>{" "}
+            four-operation Fuse payments. Network conditions and smart contract
+            fees vary. There is no guaranteed transaction count.
+          </p>
+          <p>
             Fill the amount field without opening a wallet prompt. If the user
             keeps Max selected, request a fresh maximum at review and highlight
             any change. When the user edits the amount, switch to{" "}
@@ -967,7 +992,9 @@ const { details, reserve, signers, xdr } = setup;`}
             <code>portfolioUSD</code> values available enabled balances before
             user exclusions and protections. <code>indicative</code> estimates
             the payable amount in the requested asset under routing constraints.
-            Always request a quote for the actual amount.
+            Capacity and exact quotes apply no automatic Max buffer. Pass the
+            same effective minimum in <code>protect.XLM</code> to match that
+            constraint. Always request a quote for the actual amount.
           </p>
         </>,
       ),

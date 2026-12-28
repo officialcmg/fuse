@@ -170,6 +170,18 @@ export const input = z
     "Invalid memo ID.",
   );
 export type Intent = z.infer<typeof input>;
+export const defaultXlmBuffer = "0.01";
+export const xlmBuffer = decimal
+  .default(defaultXlmBuffer)
+  .describe(
+    "Spendable XLM to keep after a Max payment, above the account reserve and fee bid. The larger of this amount and protect.XLM applies. Set to 0 to disable the buffer.",
+  );
+// Fold the Max-only setting into the protection already checked at every
+// stage, including fallback routes, build, wallet review and relay.
+export function withMaxBuffer(i: Intent, buffer = defaultXlmBuffer): Intent {
+  if (units(buffer) <= units(i.protect.XLM ?? "0")) return i;
+  return { ...i, protect: { ...i.protect, XLM: buffer } };
+}
 export const targetsBalance = (i: Intent) =>
   i.mode === "single" && i.source === i.destination;
 export type Leg = {

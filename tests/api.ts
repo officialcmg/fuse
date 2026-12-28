@@ -163,7 +163,26 @@ try {
     destination,
     receiveAsset: "XLM",
   });
-  assert.equal(maximum.plan.intent.receiveAmount, "98.9999000");
+  assert.equal(maximum.plan.intent.receiveAmount, "98.9899000");
+  assert.equal(maximum.plan.intent.protect.XLM, "0.01");
+  const settings = { source, destination, receiveAsset: "XLM" };
+  for (const bad of ["-1", "0.00000001", "", null, 0.1])
+    await call("quotes/max", { ...settings, xlmBuffer: bad }, 400);
+  await call("quotes", { ...intent, xlmBuffer: "1" }, 400);
+  const disabled = await call("quotes/max", { ...settings, xlmBuffer: "0" });
+  assert.equal(disabled.plan.intent.receiveAmount, "98.9999000");
+  const custom = await call("quotes/max", {
+    ...settings,
+    xlmBuffer: "2",
+    protect: { XLM: "1" },
+  });
+  assert.equal(custom.plan.intent.receiveAmount, "96.9999000");
+  assert.equal(custom.plan.intent.protect.XLM, "2");
+  assert.equal(
+    (await call("quotes/max", { ...settings, xlmBuffer: "99" }, 422)).code,
+    "INSUFFICIENT_XLM",
+  );
+
   assert.equal(maximum.plan.fee, "1000");
   assert.equal((await call("build", { id: maximum.id })).hash, maximum.hash);
   const self = {
