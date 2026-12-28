@@ -126,6 +126,7 @@ const { id, hash, plan } = await api("/quotes", intent);
 console.table(plan.legs);
 console.log("Expires", new Date(plan.expires * 1000));`;
 const endpoints = [
+  ["GET /prices", "Read indicative USD prices.", "assets#balances"],
   ["GET /assets", "List supported assets and issuers.", "assets#issuers"],
   [
     "GET /balances/{source}",
@@ -395,6 +396,14 @@ if (check.hash !== hash) throw new Error("Verification failed");`}
         "balances",
         "Balances and receiving room",
         <>
+          <RouteName value="GET /prices" />
+          <p>
+            The <code>usd</code> object maps each supported asset to its
+            approximate dollar price per unit as a decimal string. Multiply
+            each eligible balance by its price and sum the results. Hide the
+            estimate if prices are unavailable. Use a quote to check what a
+            recipient can receive after fees and conversion costs.
+          </p>
           <RouteName value="GET /balances/{source}" />
           <p>
             Use the sender’s <code>G</code> address. The endpoint checks that

@@ -33,7 +33,7 @@ import {
   type Intent,
   type Plan,
 } from "@fuse/core";
-import { guard, now, route, maximum } from "./router.ts";
+import { guard, now, route, maximum, table } from "./router.ts";
 import {
   absentAfter,
   account,
@@ -138,6 +138,10 @@ app.get("/health/ready", async () => {
 });
 app.get("/openapi.json", async () => openapi);
 app.get("/v1/assets", async () => ({ network: "public", issuers }));
+app.get("/v1/prices", async () => {
+  const rates = await prices();
+  return { usd: table((coin) => fmt(rates[coin])) };
+});
 app.get("/v1/balances/:source", async (req) => {
   const { source } = z.object({ source: wallet }).parse(req.params);
   const [a, l] = await Promise.all([account(source, true), ledger()]);

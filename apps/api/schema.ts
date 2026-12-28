@@ -143,6 +143,10 @@ export const openapi = {
       "Pinned issuers",
       z.object({ network: str, issuers: z.record(coin, str.nullable()) }),
     ),
+    "/v1/prices": endpoint(
+      "Indicative USD per unit of each supported asset",
+      z.object({ usd: z.record(coin, str) }),
+    ),
     "/v1/balances/{source}": endpoint(
       "Available after reserves",
       z.object({

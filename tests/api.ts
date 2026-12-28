@@ -151,6 +151,12 @@ async function call(path: string, data?: unknown, expected = 200) {
   return x;
 }
 try {
+  assert.deepEqual((await call("prices")).usd, {
+    XLM: "1.0000000",
+    EURC: "1.0000000",
+    USDC: "1.0000000",
+    PYUSD: "1.0000000",
+  });
   const intent = {
     source,
     destination,

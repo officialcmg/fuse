@@ -26,6 +26,7 @@ import {
   wallet as publicAddress,
   issuers,
   coins,
+  scale,
   input,
   check,
   fmt,
@@ -49,6 +50,33 @@ type Balance = {
   available: string;
   enabled: boolean;
 };
+function estimatedUSD(
+  rows: Balance[],
+  prices: Record<Coin, string> | undefined,
+  protect: Partial<Record<Coin, string>>,
+) {
+  if (!prices || !rows.length) return null;
+  try {
+    let value = 0n;
+    for (const { coin, available } of rows) {
+      const price = units(prices[coin]);
+      if (!price) return null;
+      const amount = units(available) - units(protect[coin] || "0");
+      if (amount > 0n) value += amount * price;
+    }
+    const cents = (value * 100n + scale ** 2n / 2n) / scale ** 2n;
+    if (value && !cents) return "<$0.01";
+    return (
+      "≈$" +
+      (cents / 100n).toLocaleString("en-US") +
+      "." +
+      String(cents % 100n).padStart(2, "0")
+    );
+  } catch {
+    // A partially typed protected amount or missing price has no reliable total.
+    return null;
+  }
+}
 type Quote = {
   maximum?: boolean;
   previousAmount?: string;
@@ -152,6 +180,22 @@ export default function Home() {
   const dialog = useRef<HTMLDialogElement>(null);
   const source = connected?.address || "";
   const self = !!source && destination === source;
+  const [prices, setPrices] = useState<Record<Coin, string>>();
+  useEffect(() => {
+    if (!source || self || tab !== "Send") return;
+    let cancelled = false;
+    async function update() {
+      const data = await api("prices").catch(() => undefined);
+      if (!cancelled) setPrices(data?.usd);
+    }
+    void update();
+    const timer = setInterval(update, 60000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+      setPrices(undefined);
+    };
+  }, [source, self, tab, balances]);
   const remaining = quote ? quote.plan.expires - clock : 0;
   const pending = status && !terminal(status.status);
   const [notice, setNotice] = useState("");
@@ -544,6 +588,7 @@ export default function Home() {
         units(b.available) > 0n &&
         ((self && b.coin === coin) || !exclude.includes(b.coin)),
     );
+  const usd = estimatedUSD(active, prices, protect);
   const rows = connected
     ? active
     : [
@@ -681,7 +726,9 @@ export default function Home() {
                     {self
                       ? "Balances"
                       : source
-                        ? "Available"
+                        ? usd
+                          ? `Available (${usd})`
+                          : "Available"
                         : "Example balances"}
                   </span>
                   <label htmlFor="payment-amount">

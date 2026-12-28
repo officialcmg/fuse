@@ -58,6 +58,9 @@ try {
       if (url.hostname !== "api.fuse.chrismg.dev") return route.abort();
       let json = {};
       switch (url.pathname.split("/")[2]) {
+        case "prices":
+          json = { usd: { USDC: "1", XLM: "0.125" } };
+          break;
         case "balances":
           reads++;
           json = {
@@ -338,6 +341,7 @@ try {
         continue;
       }
       if (scenario === "Varial") {
+        await page.getByText("Available (≈$56.25)").waitFor();
         await page.getByRole("button", { name: "Max", exact: true }).click();
         await page.getByText("Max updates at review").waitFor();
         await page.locator("#payment-amount").fill("20.00");
